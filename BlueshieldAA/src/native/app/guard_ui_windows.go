@@ -153,7 +153,7 @@ func (a *App) bindGuard(b func(string, any)) {
 	b("caGuardChecks", func(reviewed, externalAV bool) map[string]any { return guardChecks(g, reviewed, externalAV) })
 	b("caGuardScan", func() string { return startDefenderScan(g) })
 	b("caGuardOffline", func() string {
-		_, err := runPS("Start-MpWDOScan", 60*time.Second)
+		_, err := wmiCall(nsDefender, "MSFT_MpWDOScan", "Start")
 		if err != nil {
 			return "No se pudo programar el análisis sin conexión: " + err.Error()
 		}

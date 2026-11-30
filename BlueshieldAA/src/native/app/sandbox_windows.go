@@ -9,6 +9,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"golang.org/x/sys/windows/registry"
 	"html"
 	"io"
 	"os"
@@ -58,11 +59,14 @@ func SandboxStatus() SBStatus {
 		Virt    bool   `json:"virt"`
 		Hyper   bool   `json:"hyper"`
 	}
-	r, err := psObj[raw](`$o=@{}; $f=Get-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM; if($f){$o.state=[string]$f.State}
-$o.edition=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
-$c=Get-CimInstance Win32_Processor | Select-Object -First 1; $o.virt=[bool]$c.VirtualizationFirmwareEnabled
-$o.hyper=[bool](Get-CimInstance Win32_ComputerSystem).HypervisorPresent
-$o | ConvertTo-Json -Compress`, time.Minute)
+	r := raw{State: optionalFeatureState("Containers-DisposableClientVM"), Edition: regStr(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "EditionID")}
+	if c, err := wmiQuery(nsCIM, "SELECT VirtualizationFirmwareEnabled FROM Win32_Processor"); err == nil && len(c) > 0 {
+		r.Virt = toBool(c[0]["VirtualizationFirmwareEnabled"])
+	}
+	if c, err := wmiQuery(nsCIM, "SELECT HypervisorPresent FROM Win32_ComputerSystem"); err == nil && len(c) > 0 {
+		r.Hyper = toBool(c[0]["HypervisorPresent"])
+	}
+	var err error
 	st := SBStatus{Busy: busy}
 	if err != nil {
 		st.Reason = "No se ha podido comprobar si Windows Sandbox está disponible: " + err.Error()
@@ -88,10 +92,16 @@ $o | ConvertTo-Json -Compress`, time.Minute)
 }
 
 func SandboxEnable(e *Engine) string {
-	e.Log("cmd", "> Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All -NoRestart")
-	out, err := runPS(`$r=Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All -NoRestart -ErrorAction Stop; if($r.RestartNeeded){'REINICIAR'}else{'OK'}`, 10*time.Minute)
+	e.Cmd("dism /online /enable-feature /featurename:Containers-DisposableClientVM /all /norestart")
+	out, code, err := runExe(10*time.Minute, filepath.Join(sysDir(), "dism.exe"), "/online", "/enable-feature", "/featurename:Containers-DisposableClientVM", "/all", "/norestart")
 	if err != nil {
 		return "No se ha podido activar: " + err.Error()
+	}
+	if code != 0 && code != 3010 {
+		return "No se ha podido activar: " + firstLine(cleanConsole(out))
+	}
+	if code == 3010 {
+		out = "REINICIAR"
 	}
 	if strings.Contains(out, "REINICIAR") {
 		e.Log("ok", "✔ Windows Sandbox activado. Falta reiniciar el equipo.")
@@ -140,6 +150,9 @@ func SandboxRun(a *App, path string, secs int) string {
 	if err := copyFile(monitor, filepath.Join(in, "sandbox-monitor.ps1")); err != nil {
 		return fail(err.Error())
 	}
+	if err := copyFile(filepath.Join(filepath.Dir(exe), "sandbox-arranque.cmd"), filepath.Join(in, "sandbox-arranque.cmd")); err != nil {
+		return fail("Falta sandbox-arranque.cmd junto al programa. Reinstala BlueShieldAA.")
+	}
 	name := filepath.Base(path)
 	_ = writeJSON(filepath.Join(in, "config.json"), map[string]any{"name": name, "seconds": secs})
 	wsb := `<Configuration>
@@ -156,7 +169,7 @@ func SandboxRun(a *App, path string, secs int) string {
     <MappedFolder><HostFolder>` + html.EscapeString(out) + `</HostFolder><SandboxFolder>C:\bs\out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>cmd.exe /c copy /y C:\bs\in\sandbox-monitor.ps1 C:\Users\WDAGUtilityAccount\bs-monitor.ps1 &amp;&amp; powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File C:\Users\WDAGUtilityAccount\bs-monitor.ps1</Command>
+    <Command>C:\bs\in\sandbox-arranque.cmd</Command>
   </LogonCommand>
 </Configuration>`
 	wsbPath := filepath.Join(dir, "analisis.wsb")
@@ -259,7 +272,12 @@ func (a *App) waitSandboxClosed(j *sbJob, d time.Duration) {
 
 // closeSandbox cierra Windows Sandbox (todo lo que hubiera dentro desaparece).
 func (a *App) closeSandbox() {
-	_, _ = runPS(`Get-Process WindowsSandbox, WindowsSandboxClient, WindowsSandboxRemoteSession, WindowsSandboxServer -ErrorAction SilentlyContinue | Stop-Process -Force`, 30*time.Second)
+	for _, p := range snapProcs(false) {
+		switch strings.ToLower(p.Name) {
+		case "windowssandbox.exe", "windowssandboxclient.exe", "windowssandboxremotesession.exe", "windowssandboxserver.exe":
+			_ = KillPID(p.PID)
+		}
+	}
 }
 
 type SBPoll struct {

@@ -229,7 +229,7 @@ func (a *App) bind() {
 	b("caDevices", func() map[string]any { return Devices() })
 	b("caHardware", func() map[string]any { return HardwareInfo() })
 	b("caDevManager", func() { shellOpen("devmgmt.msc", "") })
-	b("caAccounts", func() map[string]any { return MyAccounts() })
+	b("caAccounts", func(browsers bool) map[string]any { return MyAccounts(browsers) })
 	b("caLogons", func() map[string]any { return Logons() })
 
 	// ---- procesos (Eventos → Procesos) ----

@@ -1266,6 +1266,42 @@ html.tdark .nb{background:#d0453c}
 html.tdark ::-webkit-scrollbar-thumb:hover{background-color:#4a4e56}
 .hw-scroll>*,.tr-scroll>*{flex:none}
 .hw-hl .st{flex:none;width:auto}
+.ac-br{display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:var(--soft-2);border:1px solid var(--line);font-size:12.5px;color:var(--text-2)}
+.ac-br span{flex:1}.ac-br .ic{color:var(--accent)}
+
+/* ---------- 4.4 Inicio ---------- */
+.hm-top{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px}
+.hm-hero{display:flex;align-items:center;gap:28px;padding:24px 26px}
+.hm-ring{position:relative;width:128px;height:128px;flex:none}
+.hm-ring svg{display:block}
+.hm-rv{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.hm-rv b{font:650 38px/1 var(--display);letter-spacing:-1.2px;color:var(--strong);font-variant-numeric:tabular-nums}
+.hm-rv span{font-size:11px;color:var(--text-3);margin-top:3px}
+.hm-main{flex:1;min-width:0}
+.hm-title{font:650 21px/1.25 var(--display);letter-spacing:-.3px;color:var(--strong);margin-top:4px}
+.hm-hero.good .hm-title{color:var(--green-ink)}.hm-hero.warn .hm-title{color:var(--amber-ink)}.hm-hero.bad .hm-title{color:var(--red-ink)}
+.hm-sub{color:var(--text-3);font-size:12.5px;margin-top:4px}
+.hm-main .chips-f{margin-top:12px}
+.hm-acts{display:flex;gap:8px;margin-top:16px}
+.hm-trend{width:280px;flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:center;border-left:1px solid var(--line);padding-left:24px}
+.hm-th{display:flex;align-items:baseline;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--text-2);margin-bottom:6px}
+.hm-th b{font-weight:500;text-transform:none;letter-spacing:0;color:var(--text-3);font-size:12px}
+.hm-th b span{font-weight:700;color:var(--text-2)}.hm-th b .up{color:var(--green)}.hm-th b .dn{color:var(--red)}
+.hm-spark{display:block;overflow:visible}
+.hm-cs{display:flex;justify-content:space-between;font-size:11px;color:var(--text-4);margin-top:4px;font-variant-numeric:tabular-nums}
+.hm-empty{height:92px;display:grid;place-items:center;color:var(--text-4);font-size:12px;border:1px dashed var(--stroke);border-radius:8px}
+.hm-sec #secList .sr:first-child{border-top:0}
+.hm-kpis .kt{display:flex;align-items:flex-start;gap:14px;padding:18px 20px}
+.hm-ki{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;flex:none;font-size:18px;color:var(--c);background:color-mix(in srgb,var(--c) 13%,transparent)}
+.hm-kpis .kt .k{margin-bottom:4px}
+.hm-kpis .kt .big{font-size:26px}
+.hm-kpis .kt .d{font-size:12px}
+.hm-bottom{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch}
+.hm-bottom>.card{min-height:220px}
+.hm-bottom .rec:first-child{border-top:0}
+.hm-bottom .rec{padding:10px 0}
+@media (max-width:1240px){.hm-trend{display:none}}
+@media (max-width:1050px){.hm-top{grid-template-columns:1fr}.hm-bottom{grid-template-columns:1fr 1fr}.hm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 </style>
 </head>
@@ -1681,18 +1717,28 @@ function appPages(){
   <div class="page" id="p-home">
    <div class="dash">
     <div class="banner" id="updBanner"><i class="ic">${ic('dl')}</i><span><b id="updTitle"></b> <span id="updSub"></span></span><span class="sp"></span><button class="btn sm pri" onclick="applyUpdate()">Instalar</button></div>
-    <div class="kpis">
-      <div class="card kt" id="ktScore" onclick="document.getElementById('homeRecs').scrollIntoView({behavior:'smooth',block:'center'})"><div class="k">Puntuación</div><div class="big" id="kScore">–</div><div class="d" id="kScoreD">Analizando…</div></div>
-      <div class="card kt" id="ktUpd" onclick="showPage('updates')"><div class="k">Actualizaciones</div><div class="big" id="kUpd">–</div><div class="d" id="kUpdD">buscando…</div></div>
-      <div class="card kt" id="ktProt" onclick="showPage('protect')"><div class="k">Protección</div><div class="big" id="kProt">–</div><div class="d" id="kProtD">antivirus, firewall, cifrado…</div></div>
-      <div class="card kt" id="ktNet" onclick="showPage('net')"><div class="k">Red y ataques</div><div class="big" id="kNet">–</div><div class="d" id="kNetD">puertos e intrusiones</div></div>
+    <div class="hm-top">
+      <div class="card hm-hero" id="ktScore">
+        <div class="hm-ring" id="hRing"></div>
+        <div class="hm-main">
+          <div class="k">Puntuación de seguridad</div>
+          <div class="hm-title" id="kScoreD">Analizando…</div>
+          <div class="hm-sub" id="hSub"></div>
+          <div class="chips-f" id="hBreak"></div>
+          <div class="hm-acts"><button class="btn pri" id="bFix" onclick="resolveRecommended()"><i class="ic">${ic('bolt')}</i>Proteger ahora</button><button class="btn" id="hmScan" onclick="scan()"><i class="ic">${ic('refresh')}</i>Analizar de nuevo</button></div>
+        </div>
+        <div class="hm-trend"><div class="hm-th"><span>Evolución</span><b id="hDelta"></b></div><div id="chartBox"></div><div class="hm-cs" id="chartSub"></div></div>
+      </div>
+      <div class="card hm-sec"><h3 class="ct">Estado por apartado</h3><div class="cs">pulsa uno para ir a él</div><div id="secList"></div></div>
     </div>
-    <div class="dgrid">
-      <div class="card"><h3 class="ct">Evolución de la puntuación</h3><div class="cs" id="chartSub">Puntuación de seguridad en los últimos análisis</div><div id="chartBox"></div><div class="chips-f" id="hBreak"></div></div>
-      <div class="card"><h3 class="ct">Estado por apartado</h3><div class="cs">pulsa uno para ir a él</div><div id="secList"></div></div>
+    <div class="kpis hm-kpis">
+      <div class="card kt" id="ktUpd" onclick="showPage('updates')"><span class="hm-ki" style="--c:var(--accent)"><i class="ic">${ic('dl')}</i></span><div><div class="k">Actualizaciones</div><div class="big" id="kUpd">–</div><div class="d" id="kUpdD">buscando…</div></div></div>
+      <div class="card kt" id="ktProt" onclick="showPage('protect')"><span class="hm-ki" style="--c:var(--green)"><i class="ic">${ic('shield')}</i></span><div><div class="k">Protección</div><div class="big" id="kProt">–</div><div class="d" id="kProtD">antivirus, firewall, cifrado…</div></div></div>
+      <div class="card kt" id="ktNet" onclick="showPage('net')"><span class="hm-ki" style="--c:var(--vio)"><i class="ic">${ic('net')}</i></span><div><div class="k">Red y ataques</div><div class="big" id="kNet">–</div><div class="d" id="kNetD">puertos e intrusiones</div></div></div>
+      <div class="card kt" id="ktClean" onclick="showPage('clean')"><span class="hm-ki" style="--c:var(--amber)"><i class="ic">${ic('trash')}</i></span><div><div class="k">Basura liberable</div><div class="big" id="kClean">–</div><div class="d" id="kCleanD">temporales y cachés</div></div></div>
     </div>
-    <div class="dtri">
-      <div class="card"><div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1;min-width:0"><h3 class="ct">Recomendado para ti</h3><div class="cs">lo que más puntos recupera</div></div><button class="btn sm pri" id="bFix" onclick="resolveRecommended()"><i class="ic">${ic('bolt')}</i>Proteger ahora</button></div><div id="homeRecs"></div></div>
+    <div class="hm-bottom">
+      <div class="card"><h3 class="ct">Recomendado para ti</h3><div class="cs">lo que más puntos recupera, de más a menos importante</div><div id="homeRecs"></div></div>
       <div class="card clickable" onclick="showPage('clean')"><h3 class="ct">Almacenamiento</h3><div class="cs">disco del sistema y basura liberable</div><div class="ul" id="stoList"></div></div>
       <div class="card"><h3 class="ct">Actividad reciente</h3><div class="cs">últimas acciones en este equipo</div><div class="tl" id="tl"></div></div>
     </div>
@@ -3263,13 +3309,37 @@ function statusBucket(it){
 
 const SECTIONS = [['updates','Actualizaciones','dl'],['protect','Ajustes de seguridad','shield'],['changes','Cambios en el equipo','changes'],['net','Red y ataques','net'],
   ['events','Eventos de Windows','pulse'],['hw','Salud del hardware','cpu']];
+function scoreRing(v, lvl){
+  const r = 52, c = 2 * Math.PI * r, p = v === null ? 0 : Math.max(0, Math.min(100, v)) / 100;
+  const col = lvl === 'good' ? 'var(--green)' : lvl === 'warn' ? 'var(--amber)' : lvl === 'bad' ? 'var(--red)' : 'var(--text-4)';
+  return `<svg viewBox="0 0 128 128" width="128" height="128"><circle cx="64" cy="64" r="${r}" fill="none" stroke="var(--track)" stroke-width="10"/>`
+    + `<circle cx="64" cy="64" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 64 64)" style="transition:stroke-dasharray .6s ease"/></svg>`
+    + `<div class="hm-rv"><b id="kScore">${v === null ? '–' : v}</b><span>de 100</span></div>`;
+}
+function scoreSpark(vals){
+  const W = 280, Hh = 92, top = 12, bot = 10, n = vals.length;
+  const x = i => n === 1 ? W / 2 : 6 + i * (W - 12) / (n - 1), y = v => top + (100 - v) / 100 * (Hh - top - bot);
+  const pts = vals.map((v, i) => [x(i), y(v)]);
+  const line = n === 1 ? `M6 ${pts[0][1]} L${W - 6} ${pts[0][1]}` : 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
+  const area = line + ` L${n === 1 ? W - 6 : pts[n - 1][0].toFixed(1)} ${Hh} L6 ${Hh} Z`;
+  const grid = [100, 50, 0].map(g => `<line x1="0" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)" stroke-dasharray="3 4"/>`).join('');
+  const last = pts[n - 1];
+  return `<svg viewBox="0 0 ${W} ${Hh}" width="100%" height="${Hh}" class="hm-spark"><defs><linearGradient id="hmg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>${grid}`
+    + `<path d="${area}" fill="url(#hmg)"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+    + pts.slice(0, -1).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="var(--card)" stroke="var(--accent)" stroke-width="1.5"/>`).join('')
+    + `<circle cx="${last[0]}" cy="${last[1]}" r="4.5" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/></svg>`;
+}
 function renderHome(){
   const all = S.items, ready = !!S.lastScan, H = healthOf(all), ex = all.filter(isExp);
   const dash = v => ready ? v : '–';
   // ---- puntuación
-  $('#kScore').innerHTML = ready ? `${H.score}<small>/ 100</small>` : '–';
-  $('#kScoreD').textContent = ready ? (H.score >= 85 ? 'Excelente · todo bajo control' : H.score >= 60 ? 'Mejorable · hay cosas que resolver' : 'En riesgo · actúa cuanto antes') : S.busy ? 'Analizando el equipo…' : 'Sin analizar todavía';
-  $('#ktScore').className = 'card kt' + (ready ? (H.score >= 85 ? '' : H.score >= 60 ? ' warn' : ' bad') : '');
+  const lvl = !ready ? '' : H.score >= 85 ? 'good' : H.score >= 60 ? 'warn' : 'bad';
+  $('#hRing').innerHTML = scoreRing(ready ? H.score : null, lvl);
+  $('#kScoreD').textContent = ready ? (lvl === 'good' ? 'Tu equipo está bien protegido' : lvl === 'warn' ? 'Hay cosas que conviene resolver' : 'Tu equipo está en riesgo') : S.busy ? 'Analizando el equipo…' : 'Todavía no se ha analizado';
+  const pend = H.v + H.u;
+  $('#hSub').textContent = !ready ? (S.busy ? 'Revisando seguridad, programas, red y hardware.' : 'Pulsa «Analizar de nuevo» para empezar.')
+    : [pend ? `${pend} aviso${pend > 1 ? 's' : ''} pendiente${pend > 1 ? 's' : ''}` : 'Nada pendiente', 'último análisis ' + hoursAgo(S.lastScan)].join(' · ');
+  $('#ktScore').className = 'card hm-hero' + (lvl ? ' ' + lvl : '');
   // ---- actualizaciones
   const upd = all.filter(i => PAGE_CATS.updates.includes(i.category) && ['Vulnerable','Actualizar'].includes(i.status) && canAct(i));
   const sec = upd.filter(i => i.status === 'Vulnerable').length;
@@ -3289,13 +3359,16 @@ function renderHome(){
   $('#kNetD').textContent = !ready ? 'puertos, intrusiones, webs' : !nn ? 'sin puertos peligrosos ni intrusiones' : intr ? `${intr} indicio${intr > 1 ? 's' : ''} de intrusión` : nt.bad ? 'hay servicios expuestos' : 'cosas que revisar';
   const al = H.v + H.u, fix = ready && al;
   $('#bFix').style.display = fix ? '' : 'none'; $('#hFix').style.display = fix ? '' : 'none';
+  $('#hmScan').disabled = S.busy;
 
   // ---- evolución de la puntuación (barras)
   const pts = (SCOREH || []).filter(p => typeof p.s === 'number').slice(-7);
   const days = pts.map(p => dayLbl(p.t)), dup = new Set(days).size < days.length;
-  $('#chartSub').textContent = pts.length ? `Puntuación de seguridad (0–100) en los últimos ${pts.length} análisis` : 'Puntuación de seguridad en los últimos análisis';
-  $('#chartBox').innerHTML = pts.length ? barChart(pts.map((p, i) => ({v: p.s, l: dup ? `${days[i]} ${hmLbl(p.t)}` : days[i]})), 100, 236)
-    : `<div class="empty-c">${ready ? 'El historial se irá llenando con cada análisis.' : 'Aún no hay análisis. Pulsa «Escanear» para empezar.'}</div>`;
+  const lbl = i => dup ? `${days[i]} ${hmLbl(pts[i].t)}` : days[i];
+  $('#chartSub').innerHTML = pts.length > 1 ? `<span>${esc(lbl(0))}</span><span>${esc(lbl(pts.length - 1))}</span>` : pts.length ? '<span>Primer análisis</span>' : '';
+  $('#chartBox').innerHTML = pts.length ? scoreSpark(pts.map(p => p.s)) : `<div class="hm-empty">${ready ? 'Se irá llenando con cada análisis.' : 'Sin datos todavía.'}</div>`;
+  const dl = pts.length > 1 ? pts[pts.length - 1].s - pts[pts.length - 2].s : 0;
+  $('#hDelta').innerHTML = pts.length > 1 ? `<span class="${dl > 0 ? 'up' : dl < 0 ? 'dn' : ''}">${dl > 0 ? '+' : ''}${dl}</span> desde el anterior` : '';
   const bk = [], vuln = H.v - ex.length;
   if (ex.length) bk.push([ex.length, 'explotado' + (ex.length > 1 ? 's' : ''), ex.length * 10, 'var(--red)']);
   if (vuln > 0) bk.push([vuln, 'grave' + (vuln > 1 ? 's' : ''), vuln * 12, 'var(--red)']);
@@ -3325,6 +3398,9 @@ function renderHome(){
   if (DISK && DISK.total) { const used = Math.round(100 * (DISK.total - DISK.free) / DISK.total); sto.push({i:'disk', n:'Disco del sistema', d:`${bytes(DISK.total - DISK.free)} de ${bytes(DISK.total)}`, p:used, c: used >= 90 ? '#d92d20' : used >= 75 ? '#d99a1b' : 'var(--bar)'}); }
   if (ready) sto.push({i:'trash', n:'Basura liberable', d: junk ? 'Sin tocar nada personal' : 'Nada que merezca la pena limpiar', t: bytes(junk), p: DISK && DISK.total ? Math.max(junk ? 2 : 0, Math.round(100 * junk / DISK.total)) : 0, c:'#7a5af8'});
   $('#stoList').innerHTML = usageList(sto, S.busy ? 'Analizando…' : 'Aún no hay análisis.');
+  $('#kClean').textContent = ready ? (junk ? bytes(junk) : '0') : '–';
+  $('#ktClean').className = 'card kt' + (ready && junk > 2 * 1024 ** 3 ? ' warn' : '');
+  $('#kCleanD').textContent = !ready ? 'temporales y cachés' : junk ? 'sin tocar nada personal' : 'nada que merezca la pena';
   renderActivity();
 }
 // Indicadores de la barra lateral y de la campana: baratos, se actualizan en cualquier pantalla
@@ -3357,13 +3433,14 @@ function updateBadges(){
 }
 function renderActivity(){
   const col = {ok:'#12a06b', warn:'#d99a1b', err:'#d92d20', upd:'#2f7de1', night:'#6a4fd8'};
-  $('#tl').innerHTML = ACT.slice(0, 6).map(a => `<div><em>${esc(a.t)}</em><span class="dotl" style="background:${col[a.k] || '#9aa3b8'}"></span><span>${esc(a.m)}</span></div>`).join('') ||
+  $('#tl').innerHTML = ACT.filter(a => !/elemento\(s\) en [\d.,]+ ?s/.test(a.m)).slice(0, 6).map(a => `<div><em>${esc(a.t)}</em><span class="dotl" style="background:${col[a.k] || '#9aa3b8'}"></span><span>${esc(a.m)}</span></div>`).join('') ||
     '<div><em></em><span class="dotl" style="background:#9aa3b8"></span><span>Todavía no hay actividad: pulsa Proteger ahora o espera al primer análisis.</span></div>';
 }
 async function loadActivity(){
   const h = await caHistory() || [];
-  const hist = h.slice(0, 6).map(e => ({t: (String(e.when).split(' ')[1] || '').slice(0,5), m: `${e.name} ${e.result === 'OK' ? 'actualizado' + (e.to && e.to !== '-' ? ' a ' + e.to : '') : 'no se pudo actualizar'}${e.source === 'agente' ? ' (revisión nocturna)' : ''}`, k: e.source === 'agente' ? 'night' : e.result === 'OK' ? 'ok' : 'err'}));
-  ACT = [...LIVE.slice(-4).reverse(), ...hist];
+  const hist = h.slice(0, 6).map(e => ({t: (String(e.when).split(' ')[1] || '').slice(0,5), m: `${e.name} ${e.result === 'Abierto' ? 'abierto para que se actualice solo' : e.result === 'OK' ? 'actualizado' + (e.to && e.to !== '-' ? ' a ' + e.to : '') : 'no se pudo actualizar'}${e.source === 'agente' ? ' (revisión nocturna)' : ''}`, k: e.source === 'agente' ? 'night' : e.result === 'OK' ? 'ok' : 'err'}));
+  const live = LIVE.slice(-4).reverse();
+  ACT = [...live, ...hist.filter((x, i) => !live.some(l => l.m.startsWith(h[i].name + ':')))];
   if ($('#tl')) renderActivity();
 }
 async function loadScoreTrend(){ try { SCOREH = await caScoreHistory() || []; } catch(e){ SCOREH = []; } if (S.page === 'home') render(); }
@@ -3387,7 +3464,7 @@ function renderNow(){
   const sel = S.items.filter(i => i.checked && i.action !== 'none' && (!pc || pc.includes(i.category))).length;
   const verb = S.page === 'clean' ? 'Limpiar seleccionados' : S.page === 'apps' ? 'Aplicar a seleccionadas' : S.page === 'updates' ? 'Actualizar marcadas' : 'Resolver seleccionados';
   const bt = $('#bRunT'); if (bt) bt.textContent = sel ? `${verb} (${sel})` : verb;
-  document.querySelectorAll('#bScan, #hScan').forEach(b => b.disabled = S.busy); document.querySelectorAll('#bRun').forEach(b => b.disabled = S.busy);
+  document.querySelectorAll('#bScan, #hScan, #hmScan').forEach(b => b.disabled = S.busy); document.querySelectorAll('#bRun').forEach(b => b.disabled = S.busy);
   setSub();
   if (S.page === 'clean') { const junk = S.items.filter(i => i.status === 'Limpiable').reduce((a, i) => a + (i.bytes||0), 0); $('#lSub').textContent = junk ? `Puedes liberar ${bytes(junk)}. Solo se borra lo que marques; nada personal.` : 'No hay basura que merezca la pena limpiar.'; setSub(); }
 }
@@ -3397,7 +3474,7 @@ function appendLogs(lines){
   const box = $('#log'); const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
   const frag = document.createDocumentFragment();
   lines.forEach(l => { const d = document.createElement('div'); d.className = 'l-' + l.l; d.textContent = `[${l.t}] ${l.m}`; frag.appendChild(d);
-    if ((l.l === 'ok' && /^(✔|Liberad|Extensión|.*desinstalad)/.test(l.m)) || l.l === 'err') { LIVE.push({t: String(l.t).slice(0,5), m: l.m.replace(/^[✔✖]\s*/, ''), k: l.l === 'err' ? 'err' : 'ok'}); if (LIVE.length > 20) LIVE.shift(); } });
+    if (((l.l === 'ok' && /^(✔|Liberad|Extensión|.*desinstalad)/.test(l.m)) || l.l === 'err') && !/elemento\(s\) en [\d.,]+ ?s/.test(l.m)) { LIVE.push({t: String(l.t).slice(0,5), m: l.m.replace(/^[✔✖]\s*/, ''), k: l.l === 'err' ? 'err' : 'ok'}); if (LIVE.length > 20) LIVE.shift(); } });
   box.appendChild(frag);
   while (box.childNodes.length > 4000) box.removeChild(box.firstChild);
   if (atEnd) box.scrollTop = box.scrollHeight;
@@ -3693,11 +3770,12 @@ function hwDevHTML(ext){
 }
 
 /* ====================== Mis cuentas ====================== */
-const AC = {d:null, extra:(() => { try { return JSON.parse(localStorage.getItem('bsAccounts') || '[]'); } catch (e) { return []; } })()};
+const AC = {d:null, br:(() => { try { return localStorage.getItem('bsAccBr') === '1'; } catch (e) { return false; } })(), extra:(() => { try { return JSON.parse(localStorage.getItem('bsAccounts') || '[]'); } catch (e) { return []; } })()};
 const ACP = {'Google':['#ea4335','G'], 'Microsoft':['#0078d4','M'], 'Microsoft (trabajo o centro educativo)':['#5b5fc7','M'], 'Apple':['#555','A'], 'Yahoo':['#6001d2','Y'], 'Proton':['#6d4aff','P'], 'Otro':['#64748b','@']};
 const AC_LINKS = {'gmail.com':'Google','googlemail.com':'Google','outlook.com':'Microsoft','outlook.es':'Microsoft','hotmail.com':'Microsoft','hotmail.es':'Microsoft','live.com':'Microsoft','msn.com':'Microsoft','icloud.com':'Apple','me.com':'Apple','yahoo.com':'Yahoo','yahoo.es':'Yahoo','proton.me':'Proton','protonmail.com':'Proton'};
 function acInit(){ $('#acSubtabs').innerHTML = subtabsHTML('accounts'); if (!AC.d) acLoad(); else acRender(); }
-async function acLoad(manual){ try { AC.d = await caAccounts(); } catch (e) { AC.d = {accounts:[]}; } acRender(); if (manual) toast('Cuentas buscadas de nuevo.'); }
+async function acLoad(manual){ try { AC.d = await caAccounts(!!AC.br); } catch (e) { AC.d = {accounts:[]}; } acRender(); if (manual) toast('Cuentas buscadas de nuevo.'); }
+function acBrowsers(on){ AC.br = on; try { localStorage.setItem('bsAccBr', on ? '1' : '0'); } catch (e) {} AC.d = null; acRender(); acLoad(); }
 function acAdd(){
   const i = $('#acNew'), v = i.value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(v)) { toast('Escribe un correo válido.'); return; }
   if (!AC.extra.includes(v)) AC.extra.push(v); try { localStorage.setItem('bsAccounts', JSON.stringify(AC.extra)); } catch (e) {} i.value = ''; acRender();
@@ -3712,8 +3790,10 @@ function acRender(){
   // las añadidas a mano: mismos enlaces según el dominio
   const tpl = {}; l.forEach(a => { if (!tpl[a.provider]) tpl[a.provider] = a.links; });
   AC.extra.filter(e => !known.has(e)).forEach(e => { const p = AC_LINKS[e.split('@')[1]] || 'Otro'; l.push({email:e, provider:p, sources:['Añadida a mano'], links: tpl[p] || acDefLinks(p), manual:true}); });
-  if (!l.length) { box.innerHTML = `<div class="card hw-wait"><b>No se ha encontrado ninguna cuenta</b><span>Se buscan en Windows, Office/Outlook, Chrome, Edge, Brave, Firefox y Thunderbird del usuario ${esc(AC.d.user || '')}. Puedes añadir tus correos abajo.</span></div>`; return; }
-  box.innerHTML = `<div class="ac-grid">${l.map(a => { const p = ACP[a.provider] || ACP['Otro'];
+  if (!l.length) { box.innerHTML = (AC.br ? '' : `<div class="ac-br"><i class="ic">${ic('info')}</i><span>Solo se han mirado Windows y Office/Outlook.</span><button class="btn sm" onclick="acBrowsers(true)">Buscar también en los navegadores</button></div>`) + `<div class="card hw-wait"><b>No se ha encontrado ninguna cuenta</b><span>Se buscan en Windows, Office/Outlook, Chrome, Edge, Brave, Firefox y Thunderbird del usuario ${esc(AC.d.user || '')}. Puedes añadir tus correos abajo.</span></div>`; return; }
+  const brNote = `<div class="ac-br">${AC.br ? `<i class="ic">${ic('check')}</i><span>Incluye las cuentas de Chrome, Edge, Brave, Firefox y Thunderbird.</span><button class="btn sm ghost" onclick="acBrowsers(false)">No mirar los navegadores</button>`
+    : `<i class="ic">${ic('info')}</i><span>Ahora solo se miran Windows y Office/Outlook. Los navegadores solo se revisan si tú lo pides: es un paso que BlueShieldAA no da por su cuenta.</span><button class="btn sm" onclick="acBrowsers(true)">Buscar también en los navegadores</button>`}</div>`;
+  box.innerHTML = brNote + `<div class="ac-grid">${l.map(a => { const p = ACP[a.provider] || ACP['Otro'];
     return `<div class="card ac-c"><div class="ac-h"><span class="ac-av" style="background:${p[0]}">${p[1]}</span><div><b>${esc(a.email)}</b><small>${esc(a.name ? a.name + ' · ' : '')}${esc(a.provider === 'Otro' ? 'Otro proveedor' : 'Cuenta de ' + a.provider)}</small></div>
         ${a.manual ? `<button class="btn sm ghost" title="Quitar" onclick="acRemove('${esc(a.email)}')">×</button>` : ''}</div>
       <div class="ac-src">${(a.sources || []).map(s => `<span>${esc(s)}</span>`).join('')}</div>
@@ -3918,7 +3998,8 @@ function updateScanner(st, wasBusy){
   else chips = queue.map((n, i) => [i < done.length ? 'ok' : (i === step && act !== 'restore' ? 'run' : 'wait'), n]);
   const icoB = {ok:'<svg viewBox="0 0 16 16"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>', run:'<i class="spin"></i>', wait:'<i class="wt"></i>'};
   const view = chips.length > 9 ? chips.filter(c => c[0] !== 'ok').slice(0, 7).concat(chips.filter(c => c[0] === 'ok').slice(-2)) : chips;
-  $('#scBlips').innerHTML = view.map(([k, n]) => `<span class="blip b-${k}">${icoB[k]}${esc(cap(n))}</span>`).join('') + (chips.length > view.length ? `<span class="blip b-more">+${chips.length - view.length}</span>` : '');
+  const blipsHTML = view.map(([k, n]) => `<span class="blip b-${k}">${icoB[k]}${esc(cap(n))}</span>`).join('') + (chips.length > view.length ? `<span class="blip b-more">+${chips.length - view.length}</span>` : '');
+  const bl = $('#scBlips'); if (bl.dataset.h !== blipsHTML) { bl.innerHTML = blipsHTML; bl.dataset.h = blipsHTML; }
 }
 function scFinish(st){
   scScene('done');
@@ -3927,7 +4008,7 @@ function scFinish(st){
   $('#scSubtask').classList.remove('on'); $('#scCount').textContent = '';
   const f = $('#scrFill'); if (f) f.setAttribute('width', 76);
   scDots(SC.lastSteps || 0, 999, []);
-  $('#scBlips').innerHTML = `<span class="blip b-ok"><svg viewBox="0 0 16 16"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>Terminado</span>`;
+  $('#scBlips').innerHTML = `<span class="blip b-ok"><svg viewBox="0 0 16 16"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>Terminado</span>`; $('#scBlips').dataset.h = '';
   setTimeout(() => { scanner(false); SC.scene = ''; $('#scLog').innerHTML=''; }, 2600);
 }
 function closeScanner(){ SC.userClosed = true; scanner(false); }

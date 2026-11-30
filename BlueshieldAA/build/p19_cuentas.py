@@ -19,11 +19,12 @@ rep('  <div class="page fill" id="p-clean">', r'''  <div class="page fill" id="p
   <div class="page fill" id="p-clean">''')
 rep("  if (p === 'clean') clInit(); else clStop();", "  if (p === 'clean') clInit(); else clStop();\n  if (p === 'accounts') acInit();")
 rep("/* ====================== Procesos ====================== */", r"""/* ====================== Mis cuentas ====================== */
-const AC = {d:null, extra:(() => { try { return JSON.parse(localStorage.getItem('bsAccounts') || '[]'); } catch (e) { return []; } })()};
+const AC = {d:null, br:(() => { try { return localStorage.getItem('bsAccBr') === '1'; } catch (e) { return false; } })(), extra:(() => { try { return JSON.parse(localStorage.getItem('bsAccounts') || '[]'); } catch (e) { return []; } })()};
 const ACP = {'Google':['#ea4335','G'], 'Microsoft':['#0078d4','M'], 'Microsoft (trabajo o centro educativo)':['#5b5fc7','M'], 'Apple':['#555','A'], 'Yahoo':['#6001d2','Y'], 'Proton':['#6d4aff','P'], 'Otro':['#64748b','@']};
 const AC_LINKS = {'gmail.com':'Google','googlemail.com':'Google','outlook.com':'Microsoft','outlook.es':'Microsoft','hotmail.com':'Microsoft','hotmail.es':'Microsoft','live.com':'Microsoft','msn.com':'Microsoft','icloud.com':'Apple','me.com':'Apple','yahoo.com':'Yahoo','yahoo.es':'Yahoo','proton.me':'Proton','protonmail.com':'Proton'};
 function acInit(){ $('#acSubtabs').innerHTML = subtabsHTML('accounts'); if (!AC.d) acLoad(); else acRender(); }
-async function acLoad(manual){ try { AC.d = await caAccounts(); } catch (e) { AC.d = {accounts:[]}; } acRender(); if (manual) toast('Cuentas buscadas de nuevo.'); }
+async function acLoad(manual){ try { AC.d = await caAccounts(!!AC.br); } catch (e) { AC.d = {accounts:[]}; } acRender(); if (manual) toast('Cuentas buscadas de nuevo.'); }
+function acBrowsers(on){ AC.br = on; try { localStorage.setItem('bsAccBr', on ? '1' : '0'); } catch (e) {} AC.d = null; acRender(); acLoad(); }
 function acAdd(){
   const i = $('#acNew'), v = i.value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(v)) { toast('Escribe un correo válido.'); return; }
   if (!AC.extra.includes(v)) AC.extra.push(v); try { localStorage.setItem('bsAccounts', JSON.stringify(AC.extra)); } catch (e) {} i.value = ''; acRender();
@@ -38,8 +39,10 @@ function acRender(){
   // las añadidas a mano: mismos enlaces según el dominio
   const tpl = {}; l.forEach(a => { if (!tpl[a.provider]) tpl[a.provider] = a.links; });
   AC.extra.filter(e => !known.has(e)).forEach(e => { const p = AC_LINKS[e.split('@')[1]] || 'Otro'; l.push({email:e, provider:p, sources:['Añadida a mano'], links: tpl[p] || acDefLinks(p), manual:true}); });
-  if (!l.length) { box.innerHTML = `<div class="card hw-wait"><b>No se ha encontrado ninguna cuenta</b><span>Se buscan en Windows, Office/Outlook, Chrome, Edge, Brave, Firefox y Thunderbird del usuario ${esc(AC.d.user || '')}. Puedes añadir tus correos abajo.</span></div>`; return; }
-  box.innerHTML = `<div class="ac-grid">${l.map(a => { const p = ACP[a.provider] || ACP['Otro'];
+  if (!l.length) { box.innerHTML = (AC.br ? '' : `<div class="ac-br"><i class="ic">${ic('info')}</i><span>Solo se han mirado Windows y Office/Outlook.</span><button class="btn sm" onclick="acBrowsers(true)">Buscar también en los navegadores</button></div>`) + `<div class="card hw-wait"><b>No se ha encontrado ninguna cuenta</b><span>Se buscan en Windows, Office/Outlook, Chrome, Edge, Brave, Firefox y Thunderbird del usuario ${esc(AC.d.user || '')}. Puedes añadir tus correos abajo.</span></div>`; return; }
+  const brNote = `<div class="ac-br">${AC.br ? `<i class="ic">${ic('check')}</i><span>Incluye las cuentas de Chrome, Edge, Brave, Firefox y Thunderbird.</span><button class="btn sm ghost" onclick="acBrowsers(false)">No mirar los navegadores</button>`
+    : `<i class="ic">${ic('info')}</i><span>Ahora solo se miran Windows y Office/Outlook. Los navegadores solo se revisan si tú lo pides: es un paso que BlueShieldAA no da por su cuenta.</span><button class="btn sm" onclick="acBrowsers(true)">Buscar también en los navegadores</button>`}</div>`;
+  box.innerHTML = brNote + `<div class="ac-grid">${l.map(a => { const p = ACP[a.provider] || ACP['Otro'];
     return `<div class="card ac-c"><div class="ac-h"><span class="ac-av" style="background:${p[0]}">${p[1]}</span><div><b>${esc(a.email)}</b><small>${esc(a.name ? a.name + ' · ' : '')}${esc(a.provider === 'Otro' ? 'Otro proveedor' : 'Cuenta de ' + a.provider)}</small></div>
         ${a.manual ? `<button class="btn sm ghost" title="Quitar" onclick="acRemove('${esc(a.email)}')">×</button>` : ''}</div>
       <div class="ac-src">${(a.sources || []).map(s => `<span>${esc(s)}</span>`).join('')}</div>

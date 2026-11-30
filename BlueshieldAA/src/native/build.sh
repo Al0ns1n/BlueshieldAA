@@ -25,12 +25,12 @@ GOFLAGS=-mod=mod GOPROXY=off GOOS=windows GOARCH=amd64 go vet .
 
 # Programa
 GOFLAGS=-mod=mod GOPROXY=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-H windowsgui -s -w" -o BlueShieldAA.exe .
+  go build -trimpath -ldflags "-H windowsgui" -o BlueShieldAA.exe .
 echo "Programa: src/native/app/BlueShieldAA.exe ($(du -h BlueShieldAA.exe | cut -f1))"
 
 # Instalador
 mkdir -p "$ROOT/src/exe/out2"
 makensis -V2 -DVERSION="$VERSION" -DEXE="$PWD/BlueShieldAA.exe" -DICON="$PWD/rsrc/app.ico" \
-  -DDLL="$PWD/rsrc/WebView2Loader.dll" -DRULES="$PWD/reglas/reglas-analisis.json" -DMONITOR="$PWD/sandbox/sandbox-monitor.ps1" -DUNLOCK="$PWD/guardian/desbloquear.cmd" \
+  -DDLL="$PWD/rsrc/WebView2Loader.dll" -DRULES="$PWD/reglas/reglas-analisis.json" -DMONITOR="$PWD/sandbox/sandbox-monitor.ps1" -DSBSTART="$PWD/sandbox/sandbox-arranque.cmd" -DUNLOCK="$PWD/guardian/desbloquear.cmd" \
   -DOUT="$ROOT/src/exe/out2/BlueShieldAA-Setup.exe" "$ROOT/src/exe/installer.nsi"
 echo "Instalador: src/exe/out2/BlueShieldAA-Setup.exe"

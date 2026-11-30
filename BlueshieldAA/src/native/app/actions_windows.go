@@ -4,27 +4,13 @@ package main
 
 import (
 	"fmt"
+	"golang.org/x/sys/windows/registry"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
-
-func psDo(e *Engine, script string, timeout time.Duration) error {
-	out, err := runPSStream(e, script+"\n'BSOK'", timeout)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(out, "BSOK") {
-		msg := strings.TrimSpace(out)
-		if msg == "" {
-			msg = "Windows no confirmó el cambio"
-		}
-		return fmt.Errorf("%s", firstLine(msg))
-	}
-	return nil
-}
 
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)
@@ -49,21 +35,13 @@ func registerActions(e *Engine) {
 
 	e.AddAction("winget", func(e *Engine, it *Item) (string, error) { return wingetUpgrade(e, it, e.TakeFlag("cerrar:"+it.ID)) })
 	e.AddAction("winupdate", need(func(e *Engine, it *Item) (string, error) {
-		script := `$s=New-Object -ComObject Microsoft.Update.Session; $q=$s.CreateUpdateSearcher()
-$r=$q.Search("UpdateID='` + strings.ReplaceAll(it.Arg, "'", "") + `'"); if($r.Updates.Count -eq 0){'BSOK'; exit}
-$c=New-Object -ComObject Microsoft.Update.UpdateColl; foreach($u in $r.Updates){ if(-not $u.EulaAccepted){$u.AcceptEula()}; [void]$c.Add($u) }
-'Descargando la actualización…'; $d=$s.CreateUpdateDownloader(); $d.Updates=$c; [void]$d.Download()
-'Instalando la actualización…'; $i=$s.CreateUpdateInstaller(); $i.Updates=$c; $x=$i.Install()
-if($x.ResultCode -eq 2 -or $x.ResultCode -eq 3){ if($x.RebootRequired){'REBOOT'}; 'BSOK' } else { 'Código de resultado de Windows Update: '+$x.ResultCode }`
 		e.SetSub("Descargando e instalando con Windows Update", -1)
-		out, err := runPSStream(e, script, 60*time.Minute)
+		e.Cmd("Windows Update: instalar %s", it.Arg)
+		reboot, err := wuInstall(e, it.Arg)
 		if err != nil {
 			return "", err
 		}
-		if !strings.Contains(out, "BSOK") {
-			return "", fmt.Errorf("%s", firstLine(out))
-		}
-		if strings.Contains(out, "REBOOT") {
+		if reboot {
 			it.Reboot = true
 			return "Pendiente", nil
 		}
@@ -83,35 +61,36 @@ if($x.ResultCode -eq 2 -or $x.ResultCode -eq 3){ if($x.RebootRequired){'REBOOT'}
 		}
 		return "Al día", nil
 	})
-	e.AddAction("cfa", need(func(e *Engine, it *Item) (string, error) {
-		return "", psDo(e, `Set-MpPreference -EnableControlledFolderAccess Enabled -ErrorAction Stop`, time.Minute)
-	}))
+	e.AddAction("cfa", func(e *Engine, it *Item) (string, error) {
+		// La protección contra ransomware de Defender la activa el usuario desde Seguridad de
+		// Windows: así no es un programa externo tocando la configuración del antivirus.
+		shellOpen("windowsdefender://ransomwareprotection", "")
+		return "Abierto", nil
+	})
 	e.AddAction("firewall", need(func(e *Engine, it *Item) (string, error) {
-		p := it.Arg
-		if p == "" {
-			p = "Domain,Private,Public"
-		}
-		return "", psDo(e, `Set-NetFirewallProfile -Profile `+p+` -Enabled True -ErrorAction Stop`, time.Minute)
+		e.Cmd("Cortafuegos de Windows: activar %s", ternary(it.Arg != "", it.Arg, "todos los perfiles"))
+		return "", firewallEnable(it.Arg)
 	}))
 	e.AddAction("smb1", need(func(e *Engine, it *Item) (string, error) {
-		err := psDo(e, `Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force -ErrorAction Stop
-Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart | Out-Null`, 5*time.Minute)
-		return "", err
+		e.Cmd("LanmanServer\\Parameters · SMB1 = 0")
+		if err := regSetDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters`, "SMB1", 0); err != nil {
+			return "", err
+		}
+		return "Pendiente", nil
 	}))
 	e.AddAction("rdpnla", need(func(e *Engine, it *Item) (string, error) {
-		return "", psDo(e, `Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 1 -Type DWord -ErrorAction Stop`, time.Minute)
+		return "", regSetDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp`, "UserAuthentication", 1)
 	}))
 	e.AddAction("rdpoff", need(func(e *Engine, it *Item) (string, error) {
-		return "", psDo(e, `Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 1 -Type DWord -ErrorAction Stop`, time.Minute)
+		return "", regSetDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Terminal Server`, "fDenyTSConnections", 1)
 	}))
-	e.AddAction("guestoff", need(func(e *Engine, it *Item) (string, error) {
-		return "", psDo(e, `Get-LocalUser | Where-Object{$_.SID.Value -like '*-501'} | Disable-LocalUser -ErrorAction Stop`, time.Minute)
-	}))
+	e.AddAction("guestoff", need(func(e *Engine, it *Item) (string, error) { return "", disableGuest() }))
 	e.AddAction("uac", need(func(e *Engine, it *Item) (string, error) {
-		err := psDo(e, `$k='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-Set-ItemProperty $k -Name EnableLUA -Value 1 -Type DWord -ErrorAction Stop
-Set-ItemProperty $k -Name ConsentPromptBehaviorAdmin -Value 5 -Type DWord -ErrorAction Stop`, time.Minute)
-		if err != nil {
+		const k = `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`
+		if err := regSetDW(registry.LOCAL_MACHINE, k, "EnableLUA", 1); err != nil {
+			return "", err
+		}
+		if err := regSetDW(registry.LOCAL_MACHINE, k, "ConsentPromptBehaviorAdmin", 5); err != nil {
 			return "", err
 		}
 		return "Pendiente", nil
@@ -136,15 +115,15 @@ Set-ItemProperty $k -Name ConsentPromptBehaviorAdmin -Value 5 -Type DWord -Error
 		if net.ParseIP(it.Arg) == nil {
 			return "", fmt.Errorf("dirección no válida")
 		}
-		name := "BlueShieldAA - bloqueo " + it.Arg
-		return "", psDo(e, `New-NetFirewallRule -DisplayName `+psq(name)+` -Direction Inbound -Action Block -RemoteAddress `+psq(it.Arg)+` -Profile Any -ErrorAction Stop | Out-Null`, time.Minute)
+		e.Cmd("Cortafuegos de Windows: bloquear entrada desde %s", it.Arg)
+		return "", firewallBlockIP("BlueShieldAA - bloqueo "+it.Arg, it.Arg)
 	}))
 	e.AddAction("pentestfix", need(func(e *Engine, it *Item) (string, error) {
 		fix, ok := hardFixes[it.Arg]
 		if !ok {
 			return "", fmt.Errorf("no hay corrección automática para esto")
 		}
-		if err := psDo(e, fix, 5*time.Minute); err != nil {
+		if err := fix(e); err != nil {
 			return "", err
 		}
 		if it.Reboot {
@@ -154,10 +133,18 @@ Set-ItemProperty $k -Name ConsentPromptBehaviorAdmin -Value 5 -Type DWord -Error
 	}))
 	e.AddAction("restorepoint", need(func(e *Engine, it *Item) (string, error) {
 		e.SetSub("Guardando una copia del estado de Windows", -1)
+		e.Cmd("Restaurar sistema: crear punto «BlueShieldAA antes de cambios»")
 		// Windows solo deja crear uno cada 24 h salvo que se cambie la frecuencia
-		return "", psDo(e, `Enable-ComputerRestore -Drive "$env:SystemDrive\"
-New-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore' -Name SystemRestorePointCreationFrequency -Value 0 -PropertyType DWord -Force | Out-Null
-Checkpoint-Computer -Description 'BlueShieldAA antes de cambios' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop`, 10*time.Minute)
+		_ = regSetDW(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore`, "SystemRestorePointCreationFrequency", 0)
+		_, _ = wmiCall(`root\default`, "SystemRestore", "Enable", os.Getenv("SystemDrive")+`\`)
+		r, err := wmiCall(`root\default`, "SystemRestore", "CreateRestorePoint", "BlueShieldAA antes de cambios", 12, 100)
+		if err != nil {
+			return "", fmt.Errorf("no se pudo crear el punto de restauración: %v", err)
+		}
+		if r != 0 {
+			return "", fmt.Errorf("Restaurar sistema devolvió el código %d (¿está desactivado en este equipo?)", r)
+		}
+		return "", nil
 	}))
 	e.AddAction("clean", cleanJunk)
 	e.AddAction("acceptchange", func(e *Engine, it *Item) (string, error) {
@@ -172,13 +159,33 @@ Checkpoint-Computer -Description 'BlueShieldAA antes de cambios' -RestorePointTy
 	})
 }
 
-var hardFixes = map[string]string{
-	"wdigest":  `Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' -Name UseLogonCredential -Value 0 -Type DWord -ErrorAction Stop`,
-	"lmcompat": `Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name LmCompatibilityLevel -Value 3 -Type DWord -ErrorAction Stop`,
-	"llmnr":    `$k='HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'; if(-not (Test-Path $k)){New-Item $k -Force | Out-Null}; Set-ItemProperty $k -Name EnableMulticast -Value 0 -Type DWord -ErrorAction Stop`,
-	"ppl":      `Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name RunAsPPL -Value 1 -Type DWord -ErrorAction Stop`,
-	"autorun":  `$k='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'; if(-not (Test-Path $k)){New-Item $k -Force | Out-Null}; Set-ItemProperty $k -Name NoDriveTypeAutoRun -Value 255 -Type DWord -ErrorAction Stop`,
-	"psv2":     `Disable-WindowsOptionalFeature -Online -FeatureName MicrosoftWindowsPowerShellV2Root -NoRestart -ErrorAction Stop | Out-Null`,
+var hardFixes = map[string]func(e *Engine) error{
+	"wdigest": func(e *Engine) error {
+		return regSetDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest`, "UseLogonCredential", 0)
+	},
+	"lmcompat": func(e *Engine) error {
+		return regSetDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Lsa`, "LmCompatibilityLevel", 3)
+	},
+	"llmnr": func(e *Engine) error {
+		return regSetDW(registry.LOCAL_MACHINE, `SOFTWARE\Policies\Microsoft\Windows NT\DNSClient`, "EnableMulticast", 0)
+	},
+	"ppl": func(e *Engine) error {
+		return regSetDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Lsa`, "RunAsPPL", 1)
+	},
+	"autorun": func(e *Engine) error {
+		return regSetDW(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer`, "NoDriveTypeAutoRun", 255)
+	},
+	"psv2": func(e *Engine) error {
+		e.Cmd("dism /online /disable-feature /featurename:MicrosoftWindowsPowerShellV2Root /norestart")
+		out, code, err := runExe(10*time.Minute, filepath.Join(sysDir(), "dism.exe"), "/online", "/disable-feature", "/featurename:MicrosoftWindowsPowerShellV2Root", "/norestart")
+		if err != nil {
+			return err
+		}
+		if code != 0 && code != 3010 {
+			return fmt.Errorf("%s", firstLine(cleanConsole(out)))
+		}
+		return nil
+	},
 }
 
 func wingetErr(out string) string {
@@ -251,21 +258,25 @@ func procNames(l []procInfo) string {
 
 // closeGracefully pide a los procesos que se cierren como si se pulsara la X (nunca a la fuerza).
 func closeGracefully(e *Engine, l []procInfo) bool {
-	ids := []string{}
+	pids := map[int]bool{}
 	for _, p := range l {
-		ids = append(ids, fmt.Sprint(p.ID))
+		pids[p.ID] = true
 	}
 	e.Cmd("Cerrando con normalidad: %s", procNames(l))
-	_, _ = runPS(`foreach($i in @(`+strings.Join(ids, ",")+`)){ $p=Get-Process -Id $i -ErrorAction SilentlyContinue; if($p){ [void]$p.CloseMainWindow() } }
-$t=0; while($t -lt 20 -and (Get-Process -Id @(`+strings.Join(ids, ",")+`) -ErrorAction SilentlyContinue)){ Start-Sleep -Milliseconds 500; $t++ }`, time.Minute)
-	for _, p := range l {
-		if _, err := os.FindProcess(p.ID); err == nil {
-			if out, _ := runPS(fmt.Sprintf(`if(Get-Process -Id %d -ErrorAction SilentlyContinue){'SIGUE'}`, p.ID), 15*time.Second); strings.Contains(out, "SIGUE") {
-				return false
+	closeWindowsOf(pids)
+	for t := 0; t < 20; t++ {
+		alive := false
+		for pid := range pids {
+			if pidAlive(pid) {
+				alive = true
 			}
 		}
+		if !alive {
+			return true
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
-	return true
+	return false
 }
 
 // installedVersion: versión que winget ve instalada ahora mismo.
@@ -282,36 +293,18 @@ func installedVersion(wg, id string) string {
 	return ""
 }
 
-func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
-	wg := wingetPath()
-	if wg == "" {
-		return "", fmt.Errorf("no se encuentra winget")
-	}
-	// 1) ¿Está abierto? Sin cerrarlo, la mayoría de instaladores fallan (como OBS con el código 6).
-	e.SetSub("Comprobando si "+it.Name+" está abierto", -1)
-	if procs := openProcs(it.Name); len(procs) > 0 {
-		if !closeFirst {
-			it.Alt, it.AltLabel = "closeupdate", "Cerrar y actualizar"
-			e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: it.Current, To: it.Available, Result: "Error"})
-			return "", fmt.Errorf("%s está abierto (%s). Ciérralo y vuelve a intentarlo, o pulsa «Cerrar y actualizar»", it.Name, procNames(procs))
-		}
-		e.SetSub("Cerrando "+it.Name, -1)
-		if !closeGracefully(e, procs) {
-			return "", fmt.Errorf("%s no se ha cerrado (puede tener algo sin guardar). Ciérralo a mano y vuelve a intentarlo", it.Name)
-		}
-	}
-	args := []string{"upgrade", "--id", it.Arg, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--include-unknown"}
+// runWinget ejecuta winget (reintenta una vez si hay otra instalación en marcha) y comprueba
+// de verdad la versión instalada al terminar.
+func runWinget(e *Engine, wg string, it *Item, args []string) (WingetResult, error) {
 	var res WingetResult
-	var out string
 	for attempt := 1; attempt <= 2; attempt++ {
 		e.Cmd("winget %s", strings.Join(args, " "))
 		e.SetSub("Buscando el paquete", -1)
 		o, code, err := runExeStream(e, 30*time.Minute, wg, args...)
 		if err != nil {
-			return "", err
+			return res, err
 		}
-		out = o
-		res = InterpretWinget(out, code)
+		res = InterpretWinget(o, code)
 		if res.OK || !res.Retry || attempt == 2 {
 			break
 		}
@@ -319,7 +312,6 @@ func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
 		e.SetSub("Esperando a que termine otra instalación", -1)
 		time.Sleep(60 * time.Second)
 	}
-	// 2) Comprobación real: ¿ha cambiado la versión instalada?
 	if res.OK {
 		e.SetSub("Comprobando la versión instalada", -1)
 		now := installedVersion(wg, it.Arg)
@@ -331,17 +323,101 @@ func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
 			e.Out("Versión instalada ahora: " + now)
 		}
 	}
-	result := "OK"
-	if !res.OK {
-		result = "Error"
+	return res, nil
+}
+
+// wingetUpgrade: primero se intenta SIEMPRE actualizar directamente (muchos instaladores se
+// apañan aunque el programa esté abierto). Solo si el instalador dice que algo está en uso se
+// mira qué es de verdad: procesos que se ejecutan DESDE LA CARPETA DEL PROGRAMA (no por
+// parecido de nombre, que confundía «Python Launcher» con pythonw) y otros programas que
+// tienen cargados sus archivos. Si aun así no se puede, plan B.
+func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
+	wg := wingetPath()
+	if wg == "" {
+		return "", fmt.Errorf("no se encuentra winget")
 	}
-	e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: it.Current, To: it.Available, Result: result})
+	from := it.Current
+	e.SetSub("Identificando "+it.Name, -1)
+	dirs := programDirs(e, it.Name)
+	if len(dirs) > 0 {
+		e.Log("info", "Carpeta de %s: %s", it.Name, strings.Join(dirs, " · "))
+	}
+	running := ""
+	if mine := procsIn(dirs); len(mine) > 0 {
+		apps, _ := splitServices(mine)
+		if len(apps) > 0 {
+			running = apps[0].Path
+			if closeFirst {
+				e.SetSub("Cerrando "+it.Name, -1)
+				if !closeGracefully(e, apps) {
+					return "", fmt.Errorf("%s no se ha cerrado (puede tener algo sin guardar). Ciérralo a mano y vuelve a intentarlo", it.Name)
+				}
+			}
+		} else {
+			running = mine[0].Path
+		}
+	}
+	args := []string{"upgrade", "--id", it.Arg, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--include-unknown"}
+	res, err := runWinget(e, wg, it, args)
+	if err != nil {
+		return "", err
+	}
+	// Algo está en uso: ¿qué, exactamente?
+	if !res.OK && res.InUse && len(dirs) > 0 {
+		e.SetSub("Buscando qué está usando "+it.Name, -1)
+		apps, bg := splitServices(procsIn(dirs))
+		holders := holdersOfAll(dirs, append(apps, bg...))
+		// 1) servicios / procesos sin ventana del propio programa: se paran y se vuelven a arrancar
+		if names := servicesOf(bg); len(names) > 0 {
+			e.Log("info", "Se paran un momento los servicios de %s: %s", it.Name, strings.Join(names, ", "))
+			stopped := stopAppServices(e, names)
+			if len(stopped) > 0 {
+				if r, err := runWinget(e, wg, it, args); err == nil {
+					res = r
+				}
+				startAppServices(e, stopped)
+			}
+		}
+		// 2) ventanas del programa u otros programas que usan sus archivos
+		if !res.OK && res.InUse && len(apps)+len(holders) > 0 {
+			who := append(apps, holders...)
+			if closeFirst {
+				e.Log("info", "Se pide que se cierren con normalidad: %s", procNames(who))
+				if closeGracefully(e, who) {
+					if r, err := runWinget(e, wg, it, args); err == nil {
+						res = r
+					}
+				}
+			} else {
+				it.Alt, it.AltLabel = "closeupdate", "Cerrar y actualizar"
+				e.Log("warn", "Están usando %s: %s. «Cerrar y actualizar» los cierra con normalidad (como al pulsar la X) y vuelve a intentarlo.", it.Name, procNames(who))
+			}
+		}
+	}
 	if !res.OK {
+		e.Log("warn", "winget no ha podido: %s", res.Message)
+		if st, ok := planB(e, it, wg, res, running, from); ok {
+			result := "OK"
+			if st == "Abierto" {
+				result = "Abierto"
+				e.Log("warn", "%s", it.Name+" está abierto para que termine de actualizarse; al volver a analizar se comprobará la versión.")
+			}
+			e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: result})
+			if st != "Abierto" {
+				it.Alt, it.AltLabel = "", ""
+			}
+			if st == "Pendiente" {
+				it.Reboot = true
+			}
+			return st, nil
+		}
+		e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: "Error"})
 		if res.InUse {
 			it.Alt, it.AltLabel = "closeupdate", "Cerrar y actualizar"
 		}
 		return "", fmt.Errorf("%s", res.Message)
 	}
+	e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: "OK"})
 	it.Alt, it.AltLabel = "", ""
 	if res.Reboot {
 		it.Reboot = true

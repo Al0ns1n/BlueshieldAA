@@ -450,22 +450,7 @@ func numCPU() int {
 }
 
 func loadHostInfo() map[string]any {
-	info, err := psObj[map[string]any](`$c=Get-CimInstance Win32_Processor
-$c1=$c | Select-Object -First 1
-$o=@{ready=$true;cpu=([string]$c1.Name).Trim();baseMHz=[double]$c1.MaxClockSpeed;cores=[int]($c|Measure-Object NumberOfCores -Sum).Sum;threads=[int]($c|Measure-Object NumberOfLogicalProcessors -Sum).Sum;sockets=@($c).Count;l2=[int64]$c1.L2CacheSize;l3=[int64]$c1.L3CacheSize;virt=[bool]$c1.VirtualizationFirmwareEnabled}
-$cs=Get-CimInstance Win32_ComputerSystem; $o.board=(([string]$cs.Manufacturer)+' '+([string]$cs.Model)).Trim()
-$os=Get-CimInstance Win32_OperatingSystem; $o.os=([string]$os.Caption)+' ('+([string]$os.Version)+')'; $o.boot=$os.LastBootUpTime.ToString('o')
-$mt=@{20='DDR';21='DDR2';24='DDR3';26='DDR4';29='LPDDR3';30='LPDDR4';34='DDR5';35='LPDDR5'}
-$o.modules=@(Get-CimInstance Win32_PhysicalMemory | ForEach-Object{ @{bank=([string]$_.DeviceLocator).Trim();size=[int64]$_.Capacity;speed=[int]$_.ConfiguredClockSpeed;maker=([string]$_.Manufacturer).Trim();part=([string]$_.PartNumber).Trim()} })
-$pm=Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1; if($pm){ $o.memType=$mt[[int]$pm.SMBIOSMemoryType]; $o.memSpeed=[int]$pm.ConfiguredClockSpeed }
-$o.slots=[int](Get-CimInstance Win32_PhysicalMemoryArray | Measure-Object MemoryDevices -Sum).Sum
-$o.gpus=@(Get-CimInstance Win32_VideoController | ForEach-Object{@{name=[string]$_.Name;driver=[string]$_.DriverVersion}})
-$o.disks=@(Get-PhysicalDisk | ForEach-Object{@{name=[string]$_.FriendlyName;media=[string]$_.MediaType;bus=[string]$_.BusType;health=[string]$_.HealthStatus;size=[int64]$_.Size}})
-$o.nics=@(Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object{@{name=[string]$_.Name;desc=[string]$_.InterfaceDescription;speed=[string]$_.LinkSpeed}})
-$o | ConvertTo-Json -Depth 4 -Compress`, time.Minute)
-	if err != nil || info == nil {
-		info = map[string]any{"ready": true}
-	}
+	info := hostInfoNative()
 	var ms memStatus
 	ms.len = uint32(unsafe.Sizeof(ms))
 	pGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&ms)))

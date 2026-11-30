@@ -1,0 +1,9 @@
+# Lo que se genera al compilar
+src/native/app/BlueShieldAA.exe
+src/native/app/*.syso
+src/exe/out2/
+*.zip
+__pycache__/
+# Datos locales
+datos/
+*.log

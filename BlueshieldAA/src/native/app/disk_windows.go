@@ -192,20 +192,7 @@ func addNote(s string) {
 }
 
 // toRecycleBin manda a la papelera (se puede recuperar).
-func toRecycleBin(p string, isDir bool) error {
-	fn := "DeleteFile"
-	if isDir {
-		fn = "DeleteDirectory"
-	}
-	out, err := runPS(`Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::`+fn+`(`+psq(p)+`, 'OnlyErrorDialogs', 'SendToRecycleBin'); 'BSOK'`, 30*time.Minute)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(out, "BSOK") {
-		return fmt.Errorf("%s", firstLine(out))
-	}
-	return nil
-}
+func toRecycleBin(p string, isDir bool) error { return recycleNative(p) }
 
 // ---------- acciones oficiales de Windows ----------
 

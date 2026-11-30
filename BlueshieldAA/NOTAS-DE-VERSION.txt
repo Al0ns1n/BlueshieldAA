@@ -1,6 +1,135 @@
 BlueShieldAA - notas de versión
 ================================
 
+4.4.2 (30/11/2026) - Actualizador: se prueban TODAS las vías, por orden
+-------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Confirmado por el usuario en un equipo real: OBS, Microsoft GameInput, Epic Online Services y
+Python Launcher se actualizan.
+Si el comando normal falla, BlueShieldAA ya no se rinde: prueba una vía tras otra hasta que
+una funcione, y en el registro pone «Vía N de 6» con lo que está haciendo (o por qué una no
+aplica a ese programa):
+  1) Instalar la última versión encima de la actual.
+  2) Microsoft Store (solo programas de la Store).
+  3) Actualizador oficial del fabricante (Chrome, Edge, Brave, Adobe…).
+  4) Instalador oficial a la vista: lo sigues tú; si algo está abierto, te lo dice.
+  5) Abrir el programa para que se actualice desde dentro.
+  6) Abrir su web oficial para descargar la versión nueva a mano.
+Solo se para antes si el problema no lo arregla ninguna vía (sin espacio en disco, sin
+conexión o bloqueado por la empresa). Las webs y programas se abren como usuario normal, no
+como administrador.
+
+4.4.1 (30/11/2026) - Actualizador: identificar el programa por su carpeta
+---------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Ya no se decide que un programa «está abierto» por parecido de nombre (confundía «Python
+  Launcher» con pythonw, que es Python y no tiene nada que ver). Ahora se mira la carpeta donde
+  está instalado el programa: solo cuentan los procesos que se ejecutan desde ahí.
+- Siempre se intenta primero actualizar directamente, sin pedir que se cierre nada. Solo si el
+  instalador dice que algo está en uso se busca qué es de verdad:
+  · servicios del propio programa → se paran un momento y se vuelven a arrancar;
+  · ventanas del programa u otros programas que usan sus archivos → se nombran, y «Cerrar y
+    actualizar» los cierra con normalidad y reintenta.
+- Plan B ampliado, por orden: reinstalar encima; Microsoft Store; actualizador oficial del
+  fabricante; EL INSTALADOR OFICIAL A LA VISTA (si algo lo bloquea te lo dice y puedes
+  reintentar); y por último abrir el programa para que se actualice solo.
+
+4.4.0 (30/11/2026) - Inicio rediseñado
+---------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Cabecera nueva: anillo con la puntuación, el estado en una frase («Tu equipo está bien
+  protegido», «Hay cosas que conviene resolver», «Tu equipo está en riesgo»), avisos
+  pendientes, qué resta puntos y los botones «Proteger ahora» y «Analizar de nuevo».
+- Evolución de la puntuación como línea con área y la diferencia con el análisis anterior
+  (antes eran barras enormes que dejaban media tarjeta vacía).
+- Cuatro indicadores con icono: actualizaciones, protección, red y basura liberable.
+- Recomendado, almacenamiento y actividad a la misma altura.
+- La actividad reciente ya no repite la misma actualización dos veces ni muestra líneas
+  técnicas como «programas: 1 elemento(s) en 0.8 s».
+
+4.3.4 (30/11/2026) - Sin parpadeo en la pantalla de progreso
+--------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Las fichas de la pantalla de progreso (p. ej. «Microsoft GameInput») ya no parpadean: se
+  volvían a dibujar en cada consulta y repetían su animación de entrada. Ahora solo cambian
+  cuando cambia algo.
+- Confirmado en un equipo real (por el usuario): Microsoft GameInput se actualiza sin pedir
+  que se cierre nada (sus procesos en segundo plano ya no cuentan como «abierto»).
+
+4.3.3 (30/11/2026) - Actualizador: «abierto» = con ventana
+-----------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Un programa solo cuenta como «abierto» si tiene alguna ventana visible. Los procesos en
+  segundo plano (como los de Microsoft GameInput) ya no bloquean la actualización: en la
+  4.3.2 se separaban por sesión de Windows y algunos se colaban como «abiertos».
+
+4.3.2 (30/11/2026) - Actualizador: programas con servicios
+------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Los servicios en segundo plano de un programa (p. ej. Microsoft GameInput:
+  GameInputRedistService) ya no cuentan como «programa abierto»: no se pueden cerrar con la X
+  y no hace falta. Se actualiza directamente; si el instalador no puede con ellos en marcha,
+  BlueShieldAA los para un momento, reintenta y los vuelve a arrancar.
+- Confirmado en un equipo real (por el usuario): OBS Studio se actualiza con el plan B
+  (abrir el programa para que se actualice solo).
+
+4.3.1 (30/11/2026) - Actualizador: plan B también cuando dice «en uso»
+-------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Si el instalador de un programa dice que está en uso (OBS, código 6), se buscan los
+  programas que tienen cargados sus archivos, y si no se puede, se abre el propio programa
+  para que se actualice desde dentro.
+- El programa se abre con un acceso directo que indica su carpeta de trabajo (OBS no arranca
+  si se abre desde otra carpeta) y como usuario normal.
+- En el registro aparece «winget no ha podido: …» y después qué vía se prueba.
+
+4.3.0 (30/11/2026) - Sin PowerShell en segundo plano
+---------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Objetivo: que el antivirus no confunda BlueShieldAA con malware. Lo que más lo hacía
+sospechoso era un programa sin firmar lanzando PowerShell oculto con scripts. Ahora:
+- Ningún análisis lanza PowerShell. Todo se lee dentro del propio programa:
+  · Seguridad: Centro de seguridad y Defender por WMI, cortafuegos por su API COM
+    (HNetCfg.FwPolicy2), BitLocker y SMB por WMI, el resto del registro, cuenta Invitado
+    con NetAPI.
+  · Intrusiones, Eventos e inicios de sesión: API del Visor de eventos (wevtapi).
+  · Hardware y ficha del equipo: WMI (discos, fiabilidad, batería, memoria, gráfica, red).
+  · Cambios: registro, carpeta Inicio, archivos de tareas programadas, SCM y NetAPI.
+    La primera vez se rehace la foto en silencio para no avisar de cambios falsos.
+  · Windows Update: buscar e instalar con su API COM (Microsoft.Update.Session).
+- Tampoco lo usan las correcciones: cortafuegos (COM), registro (UAC, RDP, SMBv1, WDigest,
+  LLMNR, LSA…), Invitado (NetAPI), bloqueo de IP (regla COM del cortafuegos), punto de
+  restauración (WMI SystemRestore), PowerShell 2.0 y Windows Sandbox (dism.exe), papelera
+  (SHFileOperation), cerrar programas antes de actualizar (WM_CLOSE) y análisis sin conexión
+  de Defender (WMI).
+- La protección contra ransomware de Defender (acceso controlado a carpetas) ya no la cambia
+  BlueShieldAA: abre Seguridad de Windows para que la actives tú.
+- Permisos de la carpeta de datos con la API de Windows (antes icacls.exe en cada arranque).
+- Mis cuentas: los navegadores solo se revisan si pulsas «Buscar también en los
+  navegadores» (leer sus archivos es algo que también hacen los programas que roban datos).
+- Actualizador de programas con plan B. Si winget no consigue actualizar un programa:
+  1) instala la última versión encima de la actual (winget install --force);
+  2) si es Chrome, Edge, Brave o Adobe Reader, usa su actualizador oficial en silencio;
+  3) si es de Microsoft Store, abre la Store en «Descargas y actualizaciones»;
+  4) si nada de eso sirve, ABRE EL PROGRAMA (como usuario normal, sin permisos de
+     administrador) para que se actualice con su propio actualizador, y espera 2 minutos
+     comprobando la versión. Si aún no ha terminado, queda como «Abierto» y se comprueba
+     en el siguiente análisis. Si el programa no se actualiza solo, búscalo en su menú
+     (Ayuda → Buscar actualizaciones).
+  Si el instalador dice que algo está «en uso» aunque el programa esté cerrado (el caso de
+  OBS con el código 6), BlueShieldAA busca qué otros programas tienen cargados sus archivos
+  (por ejemplo Discord, Chrome o Teams usando la cámara virtual de OBS), te dice cuáles son
+  y «Cerrar y actualizar» también los cierra con normalidad antes de reintentar.
+  Si la descarga de winget no coincide con su huella, no se fuerza: se pasa directamente
+  al actualizador del propio programa.
+- Ejecutable sin «despojar» (sin -s -w): es como se compilan los programas normales de Go.
+Lo único que se sigue lanzando son programas de Windows con una tarea concreta y a petición
+tuya (winget, MpCmdRun, dism, powercfg, shutdown) y, solo con el anti-ransomware activado,
+netsh y schtasks.
+Para que deje de saltar del todo hace falta FIRMAR el ejecutable y enviarlo a Microsoft
+como falso positivo.
+
 4.2.1 (24/11/2026) - Versión pública
 ------------------------------------
 - Textos para uso doméstico: los avisos del anti-ransomware ya no dicen «avisa a TI» sino

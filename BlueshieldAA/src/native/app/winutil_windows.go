@@ -55,40 +55,6 @@ func sysDir() string {
 	return d
 }
 
-func psExe() string { return filepath.Join(sysDir(), `WindowsPowerShell\v1.0\powershell.exe`) }
-
-// runPS ejecuta un script de PowerShell oculto y devuelve su salida en UTF-8.
-func runPS(script string, timeout time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	pre := "$ProgressPreference='SilentlyContinue';$ErrorActionPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-	cmd := hidden(exec.CommandContext(ctx, psExe(), psArgs(pre+script)...))
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
-		return out.String(), errors.New("tardó demasiado y se ha cancelado")
-	}
-	if err != nil && out.Len() == 0 {
-		msg := strings.TrimSpace(errb.String())
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", errors.New(msg)
-	}
-	return out.String(), nil
-}
-
-// psArgs: el script va EN CLARO como argumento de -Command (se ve tal cual en el Administrador
-// de tareas). Nada de -EncodedCommand ni -ExecutionPolicy Bypass: -Command no necesita
-// saltarse la directiva, que solo afecta a archivos .ps1.
-func psArgs(script string) []string {
-	return []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script}
-}
-
 // runExe ejecuta un programa oculto y devuelve salida combinada.
 func runExe(timeout time.Duration, name string, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -113,9 +79,6 @@ func runExe(timeout time.Duration, name string, args ...string) (string, int, er
 	}
 	return out.String(), code, nil
 }
-
-// psq escapa un texto para meterlo entre comillas simples en PowerShell.
-func psq(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func isAdmin() bool {
 	var sid *windows.SID
@@ -358,29 +321,6 @@ func runExeStream(e *Engine, timeout time.Duration, name string, args ...string)
 		return all.String(), code, err
 	}
 	return all.String(), code, nil
-}
-
-// runPSStream: como runPS, pero enseñando lo que se ejecuta y lo que responde.
-func runPSStream(e *Engine, script string, timeout time.Duration) (string, error) {
-	for _, ln := range strings.Split(script, "\n") {
-		ln = strings.TrimSpace(ln)
-		if ln == "" || ln == "'BSOK'" || strings.HasPrefix(ln, "#") {
-			continue
-		}
-		if len(ln) > 180 {
-			ln = ln[:180] + "…"
-		}
-		e.Cmd("PS %s", ln)
-	}
-	pre := "$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-	out, code, err := runExeStream(e, timeout, psExe(), psArgs(pre+script)...)
-	if err != nil {
-		return out, err
-	}
-	if code != 0 && !strings.Contains(out, "BSOK") {
-		return out, fmt.Errorf("PowerShell terminó con el código %d", code)
-	}
-	return out, nil
 }
 
 func syscallUTF16(s string) (*uint16, error) { return windows.UTF16PtrFromString(s) }

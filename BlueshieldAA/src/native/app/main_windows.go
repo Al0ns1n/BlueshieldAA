@@ -252,10 +252,17 @@ func ptrOf(p uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(
 
 // lockDown: la carpeta de datos solo la pueden cambiar SYSTEM y Administradores (los usuarios
 // normales solo leer). Así nadie sin permisos puede manipular la cuarentena o la foto de cambios.
+// Se hace con la API de Windows (antes lanzaba icacls.exe en cada arranque).
 func lockDown(dir string) {
-	icacls := filepath.Join(sysDir(), "icacls.exe")
-	_, _, _ = runExe(30*time.Second, icacls, dir, "/inheritance:r",
-		"/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", "*S-1-5-32-545:(OI)(CI)RX", "/Q")
+	sd, err := windows.SecurityDescriptorFromString("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)")
+	if err != nil {
+		return
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return
+	}
+	_ = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
 }
 
 // ---------- registro de fallos ----------
