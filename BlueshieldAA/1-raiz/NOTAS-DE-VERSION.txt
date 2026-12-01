@@ -1,0 +1,492 @@
+BlueShieldAA - notas de versión
+================================
+
+4.5.1 (01/12/2026) - Amenazas en vivo, mejorado
+------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- El buscador ya no se cierra al escribir (solo se redibuja la tabla, no la página entera).
+- Pantalla rehecha con la misma estructura que Tráfico en vivo: gráfica de 26 semanas con
+  leyenda y detalle al pasar el ratón, panel lateral con indicadores que filtran, barra «tus
+  programas frente al catálogo», aviso rojo con lo confirmado y botón de actualizar, filtros
+  por tipo (Windows, navegadores, Office y PDF, compresores…) y tabla agrupada por programa.
+  Pestañas «En tu equipo» y «En el mundo».
+- Títulos y descripciones de los fallos EN ESPAÑOL, traducidos dentro del programa (sin
+  servicios externos) a partir de las plantillas de CISA; el original en inglés, a un clic.
+- Windows: la fecha del último parche se lee ahora por tres vías (registro de mantenimiento
+  de Windows, historial de Windows Update y WMI). Si aun así no se sabe, ya no se marcan como
+  «probables» cientos de fallos antiguos de Windows: solo los recientes.
+
+4.5.0 (01/12/2026) - Amenazas en vivo
+--------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Nueva pantalla Protección → Amenazas en vivo, con aviso en el menú y en la campana:
+- Descarga el catálogo de fallos que los atacantes están explotando AHORA en el mundo
+  (CISA KEV, ~1.800 fallos; si la web de CISA no responde, su espejo oficial en GitHub).
+- Lo cruza con TODOS los programas instalados y con Windows:
+  · Chrome, Edge, Firefox, Thunderbird, WinRAR, 7-Zip, FortiClient y cualquier otro programa
+    del catálogo: se descarga la ficha oficial de cada CVE (programa CVE, en GitHub) y se
+    compara con TU VERSIÓN EXACTA → «te afecta» (confirmado) o «corregido».
+  · Office, Acrobat, Java, Brave, Opera…: sin versión exacta, se deduce por si tienes una
+    versión nueva pendiente y el fallo es de los últimos 6 meses → «probable» o «al día».
+  · Windows: se compara con la fecha de tu última actualización acumulativa (historial de
+    Windows Update) y con las pendientes. Avisa si tu Windows ya no recibe parches.
+  · No confunde programas: el «Edge antiguo» va con Windows, ChromeOS no es Chrome, FortiOS
+    o FortiClient EMS no son FortiClient VPN, «Python Launcher» no es Python…
+- Panel: fallos explotados, nuevos esta semana, cuántos te afectan, usados en ransomware y
+  cuánto tarda la comprobación; gráfica de 12 semanas; tarjetas por programa con el botón
+  para actualizar; y el listado mundial filtrable (en tu equipo, ransomware, Windows,
+  navegadores) con descripción, plazo de CISA y probabilidad de ataque (EPSS de FIRST).
+- Se comprueba solo al abrir el programa y cada 6 horas; si aparece algo nuevo que te afecte,
+  avisa. Botón «Comprobar ahora».
+- Privacidad: fuentes públicas y sin clave; de tu equipo no sale nada (solo se piden datos
+  por número de CVE). Todo se guarda en la carpeta de datos (también en portable).
+
+4.4.3 (01/12/2026) - Analizar archivo: sin falsos positivos de Defender
+--------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Un archivo de configuración de VPN (FortiClient) salía «Sospechoso 50/100» con «Microsoft
+  Defender lo detecta». No era Defender: MpCmdRun devuelve el código 2 tanto cuando encuentra
+  algo como cuando NO PUEDE analizar el archivo, y BlueShieldAA lo tomaba siempre como
+  amenaza. Ahora solo cuenta como detección si la salida de Defender lo dice («found 1
+  threats» y el nombre de la amenaza). Si no pudo analizarlo, se muestra así y no suma riesgo.
+- Motor de análisis 4.1: reconoce archivos de configuración (FortiClient, OpenVPN, WireGuard,
+  conexiones VPN de Windows, .conf/.ini/.cfg/.yaml/.env…). Que lleven IP, servidores y
+  puertos es lo normal y no se considera sospechoso. Los .rdp NO se dan por buenos: se usan
+  en campañas de phishing.
+
+4.4.2 (30/11/2026) - Actualizador: se prueban TODAS las vías, por orden
+-------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Confirmado por el usuario en un equipo real: OBS, Microsoft GameInput, Epic Online Services y
+Python Launcher se actualizan.
+Si el comando normal falla, BlueShieldAA ya no se rinde: prueba una vía tras otra hasta que
+una funcione, y en el registro pone «Vía N de 6» con lo que está haciendo (o por qué una no
+aplica a ese programa):
+  1) Instalar la última versión encima de la actual.
+  2) Microsoft Store (solo programas de la Store).
+  3) Actualizador oficial del fabricante (Chrome, Edge, Brave, Adobe…).
+  4) Instalador oficial a la vista: lo sigues tú; si algo está abierto, te lo dice.
+  5) Abrir el programa para que se actualice desde dentro.
+  6) Abrir su web oficial para descargar la versión nueva a mano.
+Solo se para antes si el problema no lo arregla ninguna vía (sin espacio en disco, sin
+conexión o bloqueado por la empresa). Las webs y programas se abren como usuario normal, no
+como administrador.
+
+4.4.1 (30/11/2026) - Actualizador: identificar el programa por su carpeta
+---------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Ya no se decide que un programa «está abierto» por parecido de nombre (confundía «Python
+  Launcher» con pythonw, que es Python y no tiene nada que ver). Ahora se mira la carpeta donde
+  está instalado el programa: solo cuentan los procesos que se ejecutan desde ahí.
+- Siempre se intenta primero actualizar directamente, sin pedir que se cierre nada. Solo si el
+  instalador dice que algo está en uso se busca qué es de verdad:
+  · servicios del propio programa → se paran un momento y se vuelven a arrancar;
+  · ventanas del programa u otros programas que usan sus archivos → se nombran, y «Cerrar y
+    actualizar» los cierra con normalidad y reintenta.
+- Plan B ampliado, por orden: reinstalar encima; Microsoft Store; actualizador oficial del
+  fabricante; EL INSTALADOR OFICIAL A LA VISTA (si algo lo bloquea te lo dice y puedes
+  reintentar); y por último abrir el programa para que se actualice solo.
+
+4.4.0 (30/11/2026) - Inicio rediseñado
+---------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Cabecera nueva: anillo con la puntuación, el estado en una frase («Tu equipo está bien
+  protegido», «Hay cosas que conviene resolver», «Tu equipo está en riesgo»), avisos
+  pendientes, qué resta puntos y los botones «Proteger ahora» y «Analizar de nuevo».
+- Evolución de la puntuación como línea con área y la diferencia con el análisis anterior
+  (antes eran barras enormes que dejaban media tarjeta vacía).
+- Cuatro indicadores con icono: actualizaciones, protección, red y basura liberable.
+- Recomendado, almacenamiento y actividad a la misma altura.
+- La actividad reciente ya no repite la misma actualización dos veces ni muestra líneas
+  técnicas como «programas: 1 elemento(s) en 0.8 s».
+
+4.3.4 (30/11/2026) - Sin parpadeo en la pantalla de progreso
+--------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Las fichas de la pantalla de progreso (p. ej. «Microsoft GameInput») ya no parpadean: se
+  volvían a dibujar en cada consulta y repetían su animación de entrada. Ahora solo cambian
+  cuando cambia algo.
+- Confirmado en un equipo real (por el usuario): Microsoft GameInput se actualiza sin pedir
+  que se cierre nada (sus procesos en segundo plano ya no cuentan como «abierto»).
+
+4.3.3 (30/11/2026) - Actualizador: «abierto» = con ventana
+-----------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Un programa solo cuenta como «abierto» si tiene alguna ventana visible. Los procesos en
+  segundo plano (como los de Microsoft GameInput) ya no bloquean la actualización: en la
+  4.3.2 se separaban por sesión de Windows y algunos se colaban como «abiertos».
+
+4.3.2 (30/11/2026) - Actualizador: programas con servicios
+------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Los servicios en segundo plano de un programa (p. ej. Microsoft GameInput:
+  GameInputRedistService) ya no cuentan como «programa abierto»: no se pueden cerrar con la X
+  y no hace falta. Se actualiza directamente; si el instalador no puede con ellos en marcha,
+  BlueShieldAA los para un momento, reintenta y los vuelve a arrancar.
+- Confirmado en un equipo real (por el usuario): OBS Studio se actualiza con el plan B
+  (abrir el programa para que se actualice solo).
+
+4.3.1 (30/11/2026) - Actualizador: plan B también cuando dice «en uso»
+-------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Si el instalador de un programa dice que está en uso (OBS, código 6), se buscan los
+  programas que tienen cargados sus archivos, y si no se puede, se abre el propio programa
+  para que se actualice desde dentro.
+- El programa se abre con un acceso directo que indica su carpeta de trabajo (OBS no arranca
+  si se abre desde otra carpeta) y como usuario normal.
+- En el registro aparece «winget no ha podido: …» y después qué vía se prueba.
+
+4.3.0 (30/11/2026) - Sin PowerShell en segundo plano
+---------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Objetivo: que el antivirus no confunda BlueShieldAA con malware. Lo que más lo hacía
+sospechoso era un programa sin firmar lanzando PowerShell oculto con scripts. Ahora:
+- Ningún análisis lanza PowerShell. Todo se lee dentro del propio programa:
+  · Seguridad: Centro de seguridad y Defender por WMI, cortafuegos por su API COM
+    (HNetCfg.FwPolicy2), BitLocker y SMB por WMI, el resto del registro, cuenta Invitado
+    con NetAPI.
+  · Intrusiones, Eventos e inicios de sesión: API del Visor de eventos (wevtapi).
+  · Hardware y ficha del equipo: WMI (discos, fiabilidad, batería, memoria, gráfica, red).
+  · Cambios: registro, carpeta Inicio, archivos de tareas programadas, SCM y NetAPI.
+    La primera vez se rehace la foto en silencio para no avisar de cambios falsos.
+  · Windows Update: buscar e instalar con su API COM (Microsoft.Update.Session).
+- Tampoco lo usan las correcciones: cortafuegos (COM), registro (UAC, RDP, SMBv1, WDigest,
+  LLMNR, LSA…), Invitado (NetAPI), bloqueo de IP (regla COM del cortafuegos), punto de
+  restauración (WMI SystemRestore), PowerShell 2.0 y Windows Sandbox (dism.exe), papelera
+  (SHFileOperation), cerrar programas antes de actualizar (WM_CLOSE) y análisis sin conexión
+  de Defender (WMI).
+- La protección contra ransomware de Defender (acceso controlado a carpetas) ya no la cambia
+  BlueShieldAA: abre Seguridad de Windows para que la actives tú.
+- Permisos de la carpeta de datos con la API de Windows (antes icacls.exe en cada arranque).
+- Mis cuentas: los navegadores solo se revisan si pulsas «Buscar también en los
+  navegadores» (leer sus archivos es algo que también hacen los programas que roban datos).
+- Actualizador de programas con plan B. Si winget no consigue actualizar un programa:
+  1) instala la última versión encima de la actual (winget install --force);
+  2) si es Chrome, Edge, Brave o Adobe Reader, usa su actualizador oficial en silencio;
+  3) si es de Microsoft Store, abre la Store en «Descargas y actualizaciones»;
+  4) si nada de eso sirve, ABRE EL PROGRAMA (como usuario normal, sin permisos de
+     administrador) para que se actualice con su propio actualizador, y espera 2 minutos
+     comprobando la versión. Si aún no ha terminado, queda como «Abierto» y se comprueba
+     en el siguiente análisis. Si el programa no se actualiza solo, búscalo en su menú
+     (Ayuda → Buscar actualizaciones).
+  Si el instalador dice que algo está «en uso» aunque el programa esté cerrado (el caso de
+  OBS con el código 6), BlueShieldAA busca qué otros programas tienen cargados sus archivos
+  (por ejemplo Discord, Chrome o Teams usando la cámara virtual de OBS), te dice cuáles son
+  y «Cerrar y actualizar» también los cierra con normalidad antes de reintentar.
+  Si la descarga de winget no coincide con su huella, no se fuerza: se pasa directamente
+  al actualizador del propio programa.
+- Ejecutable sin «despojar» (sin -s -w): es como se compilan los programas normales de Go.
+Lo único que se sigue lanzando son programas de Windows con una tarea concreta y a petición
+tuya (winget, MpCmdRun, dism, powercfg, shutdown) y, solo con el anti-ransomware activado,
+netsh y schtasks.
+Para que deje de saltar del todo hace falta FIRMAR el ejecutable y enviarlo a Microsoft
+como falso positivo.
+
+4.2.1 (24/11/2026) - Versión pública
+------------------------------------
+- Textos para uso doméstico: los avisos del anti-ransomware ya no dicen «avisa a TI» sino
+  dónde mirar en BlueShieldAA; «Administrador» en lugar de «Administrador de TI».
+- Licencia MIT en la información del programa y del instalador.
+- Datos de ejemplo de las pruebas sin nombres reales.
+
+4.2.0 (23/11/2026) - Siempre al día, Tráfico, Aplicaciones, Hardware y Mis cuentas
+-----------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Lo que se ve, siempre al día
+- Fuera el «778 MB» de Limpieza en el menú.
+- Al borrar desde Limpieza se vuelve a MEDIR de verdad cada carpeta tocada (antes se restaba
+  una estimación): si un programa abierto deja archivos en uso, se ve lo que queda de verdad.
+  Los archivos grandes borrados desaparecen de «Archivos más grandes».
+- Después de cualquier tarea (actualizar, limpiar, corregir) se vuelven a comprobar en segundo
+  plano los apartados tocados: versión instalada, espacio que queda, ajuste aplicado.
+- Limpieza rápida medida sin PowerShell (mucho más rápida) y con cachés de Brave y Firefox.
+- Avisos del menú: el número son los avisos que aún no has visto. Al entrar en el apartado
+  desaparece; si aparece uno nuevo (o cambia de estado) vuelve. Se recuerda al cerrar.
+Procesos: el resumen son tarjetas que filtran la lista (a revisar, sin firmar, usan la red,
+  más CPU).
+Tráfico en vivo, rehecho
+- Gráfica de bajada y subida de los últimos 2 minutos (con valores al pasar el ratón).
+- Cada conexión: tipo de programa (navegador, sistema, comunicación, nube, juegos…), tipo de
+  servicio (web segura, sin cifrar, DNS, correo, acceso remoto, archivos compartidos…), dueño
+  y país del destino (Google, Microsoft, Cloudflare… vía DNS de Team Cymru, gratis y sin clave),
+  si es saliente o ENTRANTE, estado y desde cuándo.
+- Agrupado por programa o en lista, filtros por Internet / red local / sospechosas / tipo.
+- Más ligero: solo se consulta la ruta de los procesos que tienen conexiones.
+Aplicaciones: ahora salen todas (registro de Windows de todos los usuarios + del usuario que
+  está delante + apps de Microsoft Store), con editor, versión, tamaño, fecha, si hay versión
+  nueva, abrir su carpeta y desinstalar (abre su propio desinstalador; la lista se actualiza sola).
+Hardware dividido
+- Componentes: procesador, memoria (ranuras y módulos), gráfica, discos con su salud, batería,
+  placa base y BIOS, red y Windows (versión y compilación).
+- Conectados: ratones, teclados, cascos, pantallas, USB, Bluetooth… agrupados por aparato
+  físico, con conexión, fabricante, VID:PID, controlador, firmware (si lo da) y estado. Se
+  actualiza cada 5 s (conecta algo y aparece).
+- Todos los dispositivos: los internos, con los que tienen problemas primero (código de error
+  explicado).
+Mis cuentas (Protección): cuentas de Google, Microsoft (personal y de trabajo), Apple… que hay
+  en Windows, Office/Outlook, Chrome, Edge, Brave, Firefox y Thunderbird, con botones a sus
+  páginas oficiales de actividad, dispositivos y ubicación, y comprobación de filtraciones.
+  Inicios de sesión en ESTE equipo (14 días): en persona, desbloqueo, Escritorio remoto, con IP
+  y país, y los intentos fallidos.
+  Nota: Google y Microsoft no permiten leer el historial de inicios de sesión de una cuenta
+  personal sin registrar una aplicación con claves, por eso se abre su página oficial.
+Ajustes para uso doméstico: fuera Bases de vulnerabilidades, Mis webs, Proyectos npm,
+  Servidores, Actualizaciones del programa, Panel de empresa, pip, Docker Scout y el informe
+  de cumplimiento NIS2/ENS.
+Modo oscuro nuevo: grafito neutro, sin azules saturados ni brillos.
+Rendimiento
+- Al abrir ya no se lanza un análisis que bloquea la ventana: si lo guardado tiene menos de
+  30 min no se hace nada; si no, se pone al día en segundo plano (lo lento solo cada 6 h).
+- Como mucho 2 analizadores a la vez y con prioridad baja.
+- Ficha del equipo guardada (equipo.json): Diagnóstico y Hardware abren al momento.
+- Ventana más ligera (sin tareas de fondo del motor web) y límite de memoria.
+
+4.1.0 (23/11/2026) - Anti-ransomware con modo contención
+----------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Protección → Anti-ransomware vuelve, rehecho:
+- Detección: 5 documentos trampa ocultos y válidos (Word, Excel, PDF, texto, foto) en
+  Escritorio, Documentos, Imágenes y Descargas de cada usuario local, Documentos públicos
+  y la raíz de los discos de datos. Nunca en OneDrive/SharePoint/nubes, red, USB ni en el
+  perfil .adm. Se revisan cada 0,5 s.
+- Órdenes previas al cifrado (vssadmin delete shadows, wmic shadowcopy delete, bcdedit
+  recoveryenabled no, wbadmin delete…): se cortan siempre, también en simulacro. Si las lanzó
+  un programa que no es de Microsoft, se considera un ataque.
+- Guardián: tarea programada \BlueShieldAA\Guardian como SYSTEM (al arrancar Windows, se
+  reinicia si falla), BlueShieldAA.exe --guardian. Solo en la versión instalada.
+- Dos modos. SIMULACRO (por defecto): avisa en pantalla y apunta qué habría cerrado y qué
+  servicios habría parado. CONTENER: congela al culpable (los procesos que más escribían en
+  disco), lo pone en cuarentena y pone el equipo en cuarentena:
+    · solo se ejecutan programas firmados por Microsoft (y BlueShieldAA, antivirus y
+      controladores de Intel/AMD/NVIDIA/Realtek); PowerShell, cmd, wscript, mshta, vssadmin,
+      wmic, bcdedit y similares se cierran al momento;
+    · red cortada con dos reglas de bloqueo del cortafuegos (se exporta antes la
+      configuración y se vuelve a importar al liberar);
+    · se paran (y desactivan) Servidor/Estación de trabajo (SMB), Escritorio remoto, WinRM,
+      Registro remoto, SSH… y los servicios que no son de Microsoft; se apunta cómo estaban.
+    · se mantiene tras reiniciar. Aviso fijo en la ventana y mensaje en todas las sesiones.
+- Salir de la cuarentena: lista de comprobación (culpable detenido, análisis completo de
+  Defender sin amenazas posterior al ataque u otro antivirus, sin inicio automático nuevo o
+  revisado, sin nuevas detecciones) y escribir LIBERAR. Botón para el análisis sin conexión
+  de Defender. Ninguna herramienta garantiza el 100 %: si llegó a cifrar, reinstalar.
+- Escape: desbloquear.cmd (carpeta del programa, como administrador) quita la contención
+  aunque la ventana no abra. Al desinstalar se quita todo (tarea, contención y señuelos).
+- Registro del guardián: C:\ProgramData\BlueShieldAA\v4\guardian.log.
+OJO: un proceso SYSTEM que cierra programas, corta la red y para servicios puede aumentar
+las sospechas de los antivirus hasta que el programa esté firmado.
+
+4.0.6 (23/11/2026) - Menos PowerShell (detección de Defender)
+--------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Defender lo detectaba mientras el programa estaba abierto ("ejecuta comandos de un atacante",
+Caballo de Troya). El programa lanzaba PowerShell oculto continuamente para consultar el
+sistema (cada 2 s en Tráfico en vivo y cada 5 s en Procesos), que es el patrón de un troyano
+de control remoto. Ahora se usan las funciones nativas de Windows (las del Administrador de
+tareas y netstat):
+- Conexiones de red y puertos abiertos: tabla de conexiones de Windows.
+- Lista de procesos, usuario, memoria, inicio y línea de órdenes: funciones del sistema.
+- Empresa, descripción y firma digital de cada programa: lectura directa (con caché).
+- Analizar archivo: firma digital y origen (Zone.Identifier) sin PowerShell.
+- Terminar un proceso y comprobar si un programa está abierto antes de actualizarlo: nativo.
+PowerShell solo se usa al pulsar Escanear o al aplicar una corrección, nunca en bucle.
+
+4.0.5 (23/11/2026)
+------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Anillo de porcentaje de la ventana de progreso
+- Cuando no hay porcentaje, el arco gira sobre su propio centro (antes daba vueltas
+  alrededor de una esquina) y en lugar de "•••" se ven los segundos que lleva.
+- El número y el anillo avanzan de forma suave y nunca retroceden dentro de la misma tarea
+  (antes bajaban al pasar de "descargando" a "instalando"). El motor tampoco manda
+  porcentajes hacia atrás.
+- El aro de fondo toma el color de la tarea.
+
+4.0.4 (23/11/2026) - Limpieza nueva
+-----------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Por qué a veces no limpiaba
+- El programa corre con la cuenta .adm: "Vaciar papelera" vaciaba la papelera de la .adm,
+  no la tuya, y aun así marcaba "Limpio". Los temporales solo se borraban si tenían más de
+  24 h y nadie comprobaba cuánto se había liberado.
+- Ahora la limpieza rápida vacía las papeleras de TODOS los usuarios y de todas las unidades,
+  los temporales y cachés de todos los perfiles, y MIDE lo liberado y lo que queda. Si no se
+  ha podido borrar nada (archivos en uso), lo dice y no lo marca como limpio.
+
+Explorador de espacio (como SizeTree / WinDirStat) en Mantenimiento → Limpieza
+- Recorre la unidad entera en paralelo (sin seguir enlaces ni puntos de montaje).
+- "Se puede liberar": todo lo que se puede borrar sin perder nada (temporales, cachés de
+  navegadores, Discord, NVIDIA/AMD, npm, pip, Steam, papeleras, volcados, descargas de
+  Windows Update…) con un botón "Liberar X GB".
+- "Con la herramienta de Windows": hibernación (powercfg), componentes de Windows (DISM) y
+  Windows.old (Configuración de almacenamiento). Nunca se borran a mano.
+- "Revisa antes": instaladores de hace más de un mes en Descargas, ISO y vídeos enormes.
+- "Explorar carpetas": árbol ordenado por tamaño con barras y mapa de rectángulos
+  interactivo. Cada elemento dice si se puede borrar, si es personal o si es del sistema.
+- "Archivos más grandes" de toda la unidad.
+- Marcar varios y "Enviar a la papelera" o "Borrar definitivamente", con confirmación. Lo
+  del sistema, la raíz de la unidad y las carpetas principales de cada usuario no se dejan
+  borrar. Al terminar dice cuánto se ha liberado de verdad y qué se ha quedado por estar en uso.
+- Si se manda a la papelera, el espacio no se libera hasta vaciarla (y se avisa).
+
+4.0.3 (23/11/2026)
+------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Actualizaciones que fallaban (p. ej. OBS Studio, código 6)
+- Antes daba por buena la actualización si veía "correctamente" en la salida de winget (y
+  esa palabra sale en "El hash del instalador se verificó correctamente"). Ahora decide por
+  el código de salida y después comprueba la versión instalada de verdad.
+- Antes de instalar comprueba si el programa está abierto. Si lo está, no lanza el instalador
+  y ofrece "Cerrar y actualizar" (lo cierra con normalidad, como la X; nunca a la fuerza).
+- Códigos de error explicados (programa en uso, otra instalación en marcha, sin espacio,
+  bloqueado por directiva, reinicio pendiente…). Si hay otra instalación en marcha reintenta
+  una vez al minuto.
+
+Diagnóstico
+- Los núcleos salían con NaN %: ahora muestran el uso y la mini gráfica del último minuto.
+- Completada la información del equipo (módulos de memoria, caché, placa, sistema, red,
+  paginación y bloques del núcleo).
+
+Analizar archivo
+- Menos falsos positivos: los comentarios del código no cuentan; un .js solo puntúa si usa
+  Windows Script Host (WScript, ActiveXObject…); en los PDF se descomprime el JavaScript y
+  solo puntúan funciones peligrosas de verdad (lanzar programas, extraer adjuntos, exploits),
+  no los cálculos de formularios ni las acciones al abrir que solo colocan la página.
+- Nuevo: "Probar en un entorno aislado" (como ANY.RUN, pero en tu equipo). Usa Windows
+  Sandbox (Windows 10/11 Pro, Enterprise o Education): abre el archivo en una máquina
+  desechable SIN RED y graba capturas de pantalla, árbol de procesos con su línea de
+  órdenes, archivos creados, inicio automático, tareas y servicios nuevos, y unos documentos
+  señuelo por si cifra. El resultado se combina con el análisis estático: si la prueba real
+  sale limpia y lo estático solo eran indicios, deja de marcarse como sospechoso.
+  Si Windows Sandbox no está activado se puede activar desde ahí (pide reiniciar).
+  Windows Sandbox no trae Office: en documentos de Word/Excel el resultado es "no concluyente".
+- El script del entorno aislado va aparte y legible: sandbox-monitor.ps1.
+
+Eventos → Procesos (nuevo)
+- Lo que se está ejecutando ahora: árbol padre-hijo, usuario, CPU, memoria, firma digital,
+  conexiones de red y avisos (sin firmar en Temp/Descargas, nombres de Windows en carpetas
+  falsas, consolas con órdenes ocultas…). Desde cada proceso: analizar su archivo, mostrarlo
+  en la carpeta, ver sus conexiones o terminarlo (con confirmación; nunca los de Windows).
+
+4.0.2 (23/11/2026) - Falso positivo del antivirus
+-------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Sin firma digital, un antivirus puede seguir desconfiando: ver "Si vuelve a saltar" abajo.
+
+Qué hacía que pareciera malware y qué se ha cambiado
+- La librería de la ventana llevaba WebView2Loader.dll metida dentro del .exe y la cargaba
+  directamente en memoria (técnica típica de malware). Ahora la DLL oficial de Microsoft
+  (firmada) va como archivo aparte junto al programa y se carga con el cargador de Windows.
+- PowerShell se lanzaba con -EncodedCommand (Base64) y -ExecutionPolicy Bypass. Ahora el
+  script va en claro con -Command y sin saltarse nada.
+- Las reglas del motor de "Analizar archivo" (textos como los que usa el malware para borrar
+  copias o robar contraseñas) estaban dentro del ejecutable. Ahora están en
+  reglas-analisis.json, un archivo de datos legible junto al programa, como las definiciones
+  de un antivirus. Si falta, el análisis avisa.
+- El programa ya no apaga/enciende Defender por comandos: si la protección en tiempo real
+  está desactivada, abre Seguridad de Windows para que la actives tú.
+- Ya no se relanza a sí mismo para pedir permisos: lo pide Windows desde el manifiesto.
+- El instalador ya no usa taskkill /F ni PowerShell: cierra la ventana con un mensaje normal
+  y borra las tareas antiguas con schtasks.
+- Más datos de versión en el ejecutable.
+
+Si vuelve a saltar
+- Apunta el nombre exacto de la detección (Seguridad de Windows → Historial de protección).
+- Envíalo a Microsoft como falso positivo: https://www.microsoft.com/en-us/wdsi/filesubmission
+  (como "Software developer", "Incorrectly detected as malware/malicious").
+- La solución definitiva es firmar el ejecutable con un certificado de firma de código.
+
+4.0.1 (23/11/2026)
+------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+
+Cierre inesperado al actualizar
+- Varias partes del motor podían tocar a la vez los ajustes y la lista (al marcar, actualizar
+  o refrescar en segundo plano). Go cierra el programa sin avisar en ese caso. Ahora todo
+  pasa por un único cerrojo y la ventana recibe copias, no los datos en uso.
+- Si una función de la interfaz falla, se captura: el programa sigue abierto y se anota.
+- Los fallos graves quedan en C:\ProgramData\BlueShieldAA\v4\fallos.txt y, al abrir la
+  próxima vez, el programa avisa con el motivo.
+- Si la interfaz manda más o menos datos de los esperados ya no falla la llamada.
+
+Ventana de progreso
+- Una escena distinta y con sentido para cada tarea: analizar (radar y un punto por
+  comprobación), actualizar programas (descarga desde la nube con el porcentaje real de
+  winget), Windows Update, limpiar (hojas a la papelera), ajustes de seguridad (escudo e
+  interruptores), punto de restauración (copias del equipo) y terminado. Sin bloques
+  flotando. El color cambia según la tarea.
+- Debajo: el elemento en curso, la subtarea ("Descargando 40 MB de 98 MB"), "Elemento 2
+  de 5" y fichas de hecho / en curso / en espera.
+- Consola en vivo: cada orden que se lanza (winget, PowerShell, MpCmdRun…) y todo lo que
+  responde, en directo.
+
+Aspecto
+- Fuentes incrustadas: Inter (texto), Space Grotesk (títulos y cifras) y JetBrains Mono
+  (consola y datos técnicos). Antes caían en Times New Roman. Licencia SIL OFL 1.1.
+- Etiquetas de estado nuevas, con icono propio por estado y mejor contraste en tema
+  claro y oscuro.
+
+4.0.0 (22/11/2026) - Motor rehecho desde cero
+---------------------------------------------
+El código fuente de la 3.11.4 se perdió. La 4.0 reaprovecha la interfaz completa
+(recuperada de la 3.11.3) y rehace el motor en Go con el mismo contrato de datos.
+
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Pruébalo primero en un equipo que no sea crítico.
+
+Funciona en la 4.0
+- Inicio: puntuación, evolución, estado por apartado, recomendaciones, almacenamiento.
+- Actualizaciones: programas con winget (se actualizan en silencio) y Windows Update
+  (búsqueda e instalación). Los programas con fallos recientes en CISA KEV salen con
+  "Prioridad alta". Historial con "Deshacer" (vuelve a la versión anterior con winget).
+- Protección → Ajustes: antivirus (Defender o el de otra marca), firmas, protección contra
+  alteraciones, acceso controlado a carpetas, firewall por perfil, BitLocker, UAC, SMBv1,
+  Escritorio remoto/NLA, cuenta de invitado, Secure Boot, reinicio pendiente.
+  Ajustes que usaría un atacante: WDigest, NTLMv1, LLMNR, protección de LSA, autorun,
+  PowerShell 2.0. Casi todo se corrige con un botón.
+- Protección → Analizar archivo: motor 4.0 por combinaciones de comportamiento (scripts,
+  accesos directos, HTA, macros de Office, PDF, ZIP, HTML de phishing, ejecutables disfrazados),
+  firma digital, de dónde viene (Zone.Identifier), Team Cymru MHR, AlienVault OTX,
+  CIRCL hashlookup y Defender como segunda opinión. Cuarentena con restaurar y borrar.
+- Protección → Filtraciones: Have I Been Pwned (k-anonimato) y XposedOrNot.
+- Protección → Cambios: programas de inicio, tareas, servicios y administradores nuevos
+  desde el análisis anterior (el primer análisis solo guarda la foto inicial).
+- Red → Exposición: puertos abiertos e intentos de inicio de sesión fallidos (24 h) con
+  bloqueo de la IP en el firewall. Red → Tráfico en vivo (no marca a la propia app).
+- Eventos (7 días): apagados inesperados, pantallazos azules, disco, WHEA, programas y
+  servicios que fallan, amenazas de Defender, servicios nuevos, registro borrado.
+- Diagnóstico en vivo (procesador, memoria, disco, red, gráfica, procesos, batería).
+- Mantenimiento → Limpieza y Hardware (salud y desgaste de discos, batería, espacio).
+- Herramientas (62 webs), informe TXT, informe de seguridad e informe de cumplimiento
+  orientativo ENS/NIS2 (en C:\Users\Public\Documents\BlueShieldAA).
+
+Todavía NO está en la 4.0 (vuelve en próximas 4.x)
+- Anti-ransomware (señuelos y guardián). En su página se explica y se remite al Acceso
+  controlado a carpetas de Windows.
+- Modo dividido (motor como .adm y ventana como el usuario del escritorio). En la 4.0 todo
+  corre con la cuenta que eleva: winget ve los programas de esa cuenta y de todo el equipo,
+  pero no los instalados solo para tu usuario normal.
+- Panel de empresa, informes a SharePoint/OneDrive, revisión nocturna y revisión cada 30 min.
+- NVD, Aplicaciones (Store/preinstaladas), extensiones de navegadores, vigilancia de webs
+  y Keycloak, MalwareBazaar/URLhaus/Signature-Base, autoactualización de BlueShieldAA.
+
+Cambios al instalar sobre la 3.x
+- Se borran las tareas programadas de la carpeta \BlueShieldAA\ del Programador de tareas
+  (la 4.0 no las usa). Solo en este equipo. Si alguna vieja quedara, el .exe nuevo sale sin
+  hacer nada al recibir sus argumentos (--guard, --agent, --watch…).
+- Los datos nuevos van a C:\ProgramData\BlueShieldAA\v4 (solo SYSTEM y Administradores
+  pueden modificarla). Los de la 3.x se quedan intactos por si hay que volver atrás.
+- Versión portable: carpeta "datos\v4" junto al programa.
+
+Compilar (desde Linux)
+  python3 build/apply.py
+  cd src/native && bash build.sh
+Necesita go 1.24, binutils-mingw-w64 (windres) y nsis. Las librerías (go-webview2,
+go-winloader, x/sys v0.30.0) van incluidas en src/native/third_party: no se descarga nada.
+Tests: cd src/native/app && GOFLAGS=-mod=mod GOPROXY=off go test .

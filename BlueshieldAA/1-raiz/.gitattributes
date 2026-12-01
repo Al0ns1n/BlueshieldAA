@@ -1,0 +1,5 @@
+orig/** linguist-vendored
+src/native/app/web/** linguist-generated
+src/native/third_party/** linguist-vendored
+build/** linguist-vendored
+*.sh text eol=lf
