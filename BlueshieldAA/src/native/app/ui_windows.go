@@ -224,6 +224,20 @@ func (a *App) bind() {
 
 	// ---- aplicaciones, hardware y cuentas ----
 	b("caApps", func() []InstalledApp { return InstalledApps(e) })
+	b("caThreats", func() ThreatView { threatsLoop(e); return ThreatsGet(e) })
+	b("caThreatsRefresh", func() ThreatView { ThreatsRefresh(e, true); return ThreatsGet(e) })
+	b("caThreatsNew", func(mark bool) []string { return ThreatsNew(mark) })
+	b("caThreatOpen", func(what string) string {
+		switch {
+		case what == "wu":
+			openURLAsUser("ms-settings:windowsupdate")
+		case strings.HasPrefix(what, "CVE-"):
+			openURLAsUser("https://nvd.nist.gov/vuln/detail/" + what)
+		case what == "kev":
+			openURLAsUser("https://www.cisa.gov/known-exploited-vulnerabilities-catalog")
+		}
+		return ""
+	})
 	b("caAppUninstall", func(id string) string { return AppUninstall(e, id) })
 	b("caAppReveal", func(id string) string { return AppReveal(id) })
 	b("caDevices", func() map[string]any { return Devices() })
@@ -374,21 +388,7 @@ func defenderScan(path string) string {
 	if err != nil {
 		return "No se pudo consultar"
 	}
-	if code == 2 {
-		for _, ln := range strings.Split(out, "\n") {
-			ln = strings.TrimSpace(ln)
-			if strings.HasPrefix(ln, "Threat ") || strings.Contains(ln, "Threat  ") {
-				if i := strings.Index(ln, ":"); i > 0 {
-					return "AMENAZA: " + strings.TrimSpace(ln[i+1:])
-				}
-			}
-		}
-		return "AMENAZA detectada"
-	}
-	if code == 0 {
-		return "Sin amenazas"
-	}
-	return fmt.Sprintf("No se pudo analizar (código %d)", code)
+	return ParseMpScan(out, code)
 }
 
 // ---------- informes ----------

@@ -25,9 +25,20 @@ func getKEV() []KEVEntry {
 	if time.Since(kevCache.when) < 6*time.Hour && kevCache.l != nil {
 		return kevCache.l
 	}
-	l, err := FetchKEV()
-	if err == nil {
-		kevCache.l, kevCache.when = l, time.Now()
+	// el catálogo de «Amenazas en vivo» si ya está descargado; si no, CISA o su espejo en GitHub
+	thr.Lock()
+	thrLoad()
+	if len(thr.feed.List) > 0 && time.Since(thr.fetched) < 12*time.Hour {
+		kevCache.l, kevCache.when = thr.feed.List, time.Now()
+	}
+	thr.Unlock()
+	if kevCache.l != nil && time.Since(kevCache.when) < time.Minute {
+		return kevCache.l
+	}
+	if b, _, err := fetchKEV(); err == nil {
+		if f, err := ParseKEV(b); err == nil {
+			kevCache.l, kevCache.when = f.List, time.Now()
+		}
 	}
 	return kevCache.l
 }

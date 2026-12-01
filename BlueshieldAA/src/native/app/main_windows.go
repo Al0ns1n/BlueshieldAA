@@ -162,6 +162,7 @@ func main() {
 	w.SetHtml(html)
 	e.Log("info", "BlueShieldAA %s abierto%s. Datos en %s", AppVersion, ternary(isAdmin(), " con permisos de administrador", " SIN permisos de administrador"), dir)
 	go func() { time.Sleep(25 * time.Second); collector.ensureInfo() }() // ficha del equipo lista para Hardware y Diagnóstico
+	threatsLoop(e)                                                       // Amenazas en vivo: catálogo de fallos explotados, al arrancar y cada 6 h
 	w.Run()
 	w.Destroy()
 }

@@ -1,6 +1,59 @@
 BlueShieldAA - notas de versión
 ================================
 
+4.5.1 (01/12/2026) - Amenazas en vivo, mejorado
+------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- El buscador ya no se cierra al escribir (solo se redibuja la tabla, no la página entera).
+- Pantalla rehecha con la misma estructura que Tráfico en vivo: gráfica de 26 semanas con
+  leyenda y detalle al pasar el ratón, panel lateral con indicadores que filtran, barra «tus
+  programas frente al catálogo», aviso rojo con lo confirmado y botón de actualizar, filtros
+  por tipo (Windows, navegadores, Office y PDF, compresores…) y tabla agrupada por programa.
+  Pestañas «En tu equipo» y «En el mundo».
+- Títulos y descripciones de los fallos EN ESPAÑOL, traducidos dentro del programa (sin
+  servicios externos) a partir de las plantillas de CISA; el original en inglés, a un clic.
+- Windows: la fecha del último parche se lee ahora por tres vías (registro de mantenimiento
+  de Windows, historial de Windows Update y WMI). Si aun así no se sabe, ya no se marcan como
+  «probables» cientos de fallos antiguos de Windows: solo los recientes.
+
+4.5.0 (01/12/2026) - Amenazas en vivo
+--------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Nueva pantalla Protección → Amenazas en vivo, con aviso en el menú y en la campana:
+- Descarga el catálogo de fallos que los atacantes están explotando AHORA en el mundo
+  (CISA KEV, ~1.800 fallos; si la web de CISA no responde, su espejo oficial en GitHub).
+- Lo cruza con TODOS los programas instalados y con Windows:
+  · Chrome, Edge, Firefox, Thunderbird, WinRAR, 7-Zip, FortiClient y cualquier otro programa
+    del catálogo: se descarga la ficha oficial de cada CVE (programa CVE, en GitHub) y se
+    compara con TU VERSIÓN EXACTA → «te afecta» (confirmado) o «corregido».
+  · Office, Acrobat, Java, Brave, Opera…: sin versión exacta, se deduce por si tienes una
+    versión nueva pendiente y el fallo es de los últimos 6 meses → «probable» o «al día».
+  · Windows: se compara con la fecha de tu última actualización acumulativa (historial de
+    Windows Update) y con las pendientes. Avisa si tu Windows ya no recibe parches.
+  · No confunde programas: el «Edge antiguo» va con Windows, ChromeOS no es Chrome, FortiOS
+    o FortiClient EMS no son FortiClient VPN, «Python Launcher» no es Python…
+- Panel: fallos explotados, nuevos esta semana, cuántos te afectan, usados en ransomware y
+  cuánto tarda la comprobación; gráfica de 12 semanas; tarjetas por programa con el botón
+  para actualizar; y el listado mundial filtrable (en tu equipo, ransomware, Windows,
+  navegadores) con descripción, plazo de CISA y probabilidad de ataque (EPSS de FIRST).
+- Se comprueba solo al abrir el programa y cada 6 horas; si aparece algo nuevo que te afecte,
+  avisa. Botón «Comprobar ahora».
+- Privacidad: fuentes públicas y sin clave; de tu equipo no sale nada (solo se piden datos
+  por número de CVE). Todo se guarda en la carpeta de datos (también en portable).
+
+4.4.3 (01/12/2026) - Analizar archivo: sin falsos positivos de Defender
+--------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Un archivo de configuración de VPN (FortiClient) salía «Sospechoso 50/100» con «Microsoft
+  Defender lo detecta». No era Defender: MpCmdRun devuelve el código 2 tanto cuando encuentra
+  algo como cuando NO PUEDE analizar el archivo, y BlueShieldAA lo tomaba siempre como
+  amenaza. Ahora solo cuenta como detección si la salida de Defender lo dice («found 1
+  threats» y el nombre de la amenaza). Si no pudo analizarlo, se muestra así y no suma riesgo.
+- Motor de análisis 4.1: reconoce archivos de configuración (FortiClient, OpenVPN, WireGuard,
+  conexiones VPN de Windows, .conf/.ini/.cfg/.yaml/.env…). Que lleven IP, servidores y
+  puertos es lo normal y no se considera sospechoso. Los .rdp NO se dan por buenos: se usan
+  en campañas de phishing.
+
 4.4.2 (30/11/2026) - Actualizador: se prueban TODAS las vías, por orden
 -------------------------------------------------------------------------
 NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.

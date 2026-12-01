@@ -24,7 +24,7 @@ import (
 	"strings"
 )
 
-const FAEngineVersion = "4.0"
+const FAEngineVersion = "4.1"
 const faMaxRead = 64 << 20
 
 type Finding struct {
@@ -108,6 +108,12 @@ func AnalyzeBytes(name string, data []byte, size int64) *FAResult {
 		analyzeZip(r, data)
 	case "html":
 		analyzeHTML(r, string(data))
+	}
+	if r.Kind == "text" || r.Kind == "xml" || r.Kind == "" {
+		if k := ConfigKind(name, ext, data); k != "" {
+			r.Kind, r.Type = "config", "Configuración ("+k+")"
+			r.add("ok", 0, "Es una "+k, "Solo contiene ajustes. Es normal que lleve direcciones de servidores, IP y puertos: no se ejecuta ni puede hacer nada por sí mismo.")
+		}
 	}
 	r.IOCs = extractIOCs(data, 25)
 	r.finish()

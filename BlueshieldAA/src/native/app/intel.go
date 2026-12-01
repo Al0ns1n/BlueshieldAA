@@ -388,11 +388,17 @@ func parseXON(b []byte) BreachOut {
 // ---------- CISA KEV (fallos explotados) ----------
 
 type KEVEntry struct {
-	CVE     string `json:"cveID"`
-	Vendor  string `json:"vendorProject"`
-	Product string `json:"product"`
-	Name    string `json:"vulnerabilityName"`
-	Added   string `json:"dateAdded"`
+	CVE     string   `json:"cveID"`
+	Vendor  string   `json:"vendorProject"`
+	Product string   `json:"product"`
+	Name    string   `json:"vulnerabilityName"`
+	Added   string   `json:"dateAdded"`
+	Desc    string   `json:"shortDescription,omitempty"`
+	Action  string   `json:"requiredAction,omitempty"`
+	Due     string   `json:"dueDate,omitempty"`
+	Ransom  string   `json:"knownRansomwareCampaignUse,omitempty"`
+	Notes   string   `json:"notes,omitempty"`
+	CWEs    []string `json:"cwes,omitempty"`
 }
 
 func FetchKEV() ([]KEVEntry, error) {
