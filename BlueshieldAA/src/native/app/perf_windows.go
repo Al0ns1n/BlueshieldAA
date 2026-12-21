@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -21,6 +22,7 @@ import (
 var (
 	pdh                   = windows.NewLazySystemDLL("pdh.dll")
 	pPdhOpenQuery         = pdh.NewProc("PdhOpenQueryW")
+	pPdhCloseQuery        = pdh.NewProc("PdhCloseQuery")
 	pPdhAddEnglishCounter = pdh.NewProc("PdhAddEnglishCounterW")
 	pPdhCollectQueryData  = pdh.NewProc("PdhCollectQueryData")
 	pPdhGetFormattedArray = pdh.NewProc("PdhGetFormattedCounterArrayW")
@@ -168,6 +170,18 @@ type Collector struct {
 	baseMHz float64
 	lastUse time.Time
 	running bool
+	hq      *pdhQuery // contadores caros
+	heavyAt time.Time // última vez que alguien los pidió
+	lastG   float64   // último uso de la gráfica (de la consulta cara)
+	lastGM  float64
+}
+
+// touchHeavy: alguien está mirando procesos o la gráfica (Diagnóstico, Procesos).
+func (c *Collector) touchHeavy() {
+	c.mu.Lock()
+	c.heavyAt = time.Now()
+	c.mu.Unlock()
+	c.touch()
 }
 
 var collector = &Collector{}
@@ -243,15 +257,20 @@ var perfPaths = map[string]string{
 	"nrecv":  `\Network Interface(*)\Bytes Received/sec`,
 	"nsent":  `\Network Interface(*)\Bytes Sent/sec`,
 	"nbw":    `\Network Interface(*)\Current Bandwidth`,
-	"gpu":    `\GPU Engine(*)\Utilization Percentage`,
-	"gmem":   `\GPU Adapter Memory(*)\Dedicated Usage`,
-	"pcpu":   `\Process(*)\% Processor Time`,
-	"ppriv":  `\Process(*)\Private Bytes`,
-	"pws":    `\Process(*)\Working Set - Private`,
-	"pio":    `\Process(*)\IO Data Bytes/sec`,
-	"pth":    `\Process(*)\Thread Count`,
-	"phd":    `\Process(*)\Handle Count`,
-	"ppid":   `\Process(*)\ID Process`,
+}
+
+// Contadores caros (recorren todos los procesos y todos los motores de la gráfica): solo cuando
+// alguien los está mirando (Diagnóstico, Procesos) y cada 2 s, no cada segundo.
+var heavyPaths = map[string]string{
+	"gpu":   `\GPU Engine(*)\Utilization Percentage`,
+	"gmem":  `\GPU Adapter Memory(*)\Dedicated Usage`,
+	"pcpu":  `\Process(*)\% Processor Time`,
+	"ppriv": `\Process(*)\Private Bytes`,
+	"pws":   `\Process(*)\Working Set - Private`,
+	"pio":   `\Process(*)\IO Data Bytes/sec`,
+	"pth":   `\Process(*)\Thread Count`,
+	"phd":   `\Process(*)\Handle Count`,
+	"ppid":  `\Process(*)\ID Process`,
 }
 
 // touch arranca el muestreo (si no estaba) y lo mantiene vivo mientras se use.
@@ -283,20 +302,46 @@ func (c *Collector) loop() {
 	for {
 		time.Sleep(time.Second)
 		pPdhCollectQueryData.Call(q.h)
-		c.sample(q, tick%3 == 0)
+		c.mu.Lock()
+		wantHeavy := time.Since(c.heavyAt) < 45*time.Second
+		hq := c.hq
+		c.mu.Unlock()
+		if wantHeavy && hq == nil {
+			hq = newQuery(heavyPaths)
+			c.mu.Lock()
+			c.hq = hq
+			c.mu.Unlock()
+		} else if !wantHeavy && hq != nil { // nadie mira: se suelta
+			pPdhCloseQuery.Call(hq.h)
+			hq = nil
+			c.mu.Lock()
+			c.hq = nil
+			c.mu.Unlock()
+		}
+		heavy := hq != nil && tick%2 == 0
+		if heavy {
+			pPdhCollectQueryData.Call(hq.h)
+		}
+		c.sample(q, hq, heavy, tick%3 == 0)
 		tick++
 		c.mu.Lock()
 		idle := time.Since(c.lastUse) > 45*time.Second
 		if idle {
 			c.running = false
+			if c.hq != nil {
+				pPdhCloseQuery.Call(c.hq.h)
+				c.hq = nil
+			}
+			c.q = nil
 			c.mu.Unlock()
+			pPdhCloseQuery.Call(q.h)
 			return
 		}
 		c.mu.Unlock()
 	}
 }
 
-func (c *Collector) sample(q *pdhQuery, heavy bool) {
+func (c *Collector) sample(q, hq *pdhQuery, heavy, disks bool) {
 	p := DiagPoint{T: time.Now().UnixMilli(), C: q.one("cpu", "_Total"), G: -1}
 	if p.C == 0 {
 		p.C = q.total("cpu")
@@ -329,16 +374,24 @@ func (c *Collector) sample(q *pdhQuery, heavy bool) {
 			p.NS += v * 8
 		}
 	}
-	if g := q.values("gpu"); len(g) > 0 {
-		per := map[string]float64{}
-		for k, v := range g {
-			if strings.Contains(k, "engtype_3D") {
-				per["3d"] += v
+	if heavy {
+		if g := hq.values("gpu"); len(g) > 0 {
+			per := 0.0
+			for k, v := range g {
+				if strings.Contains(k, "engtype_3D") {
+					per += v
+				}
 			}
+			c.mu.Lock()
+			c.lastG, c.lastGM = clamp(per, 0, 100), hq.total("gmem")
+			c.mu.Unlock()
 		}
-		p.G = clamp(per["3d"], 0, 100)
 	}
-	p.GM = q.total("gmem")
+	c.mu.Lock()
+	if c.hq != nil {
+		p.G, p.GM = c.lastG, c.lastGM
+	}
+	c.mu.Unlock()
 
 	cv := q.values("cores")
 	keys := []string{}
@@ -372,7 +425,9 @@ func (c *Collector) sample(q *pdhQuery, heavy bool) {
 	sort.Slice(nics, func(a, b int) bool { return nics[a].R+nics[a].S > nics[b].R+nics[b].S })
 	c.nics = nics
 	if heavy {
-		c.procs = procTable(q)
+		c.procs = procTable(hq)
+	}
+	if disks {
 		c.disks = diskTable(q)
 	}
 }
@@ -466,7 +521,7 @@ type powerStatus struct {
 // Diag devuelve lo que pide la página de Diagnóstico.
 func Diag(rangeSec int, since int64) map[string]any {
 	c := collector
-	c.touch()
+	c.touchHeavy()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	from := time.Now().Add(-time.Duration(rangeSec) * time.Second).UnixMilli()
@@ -578,10 +633,23 @@ func insights(pts []DiagPoint, ms memStatus, procs []diagProc) []map[string]stri
 
 var dnsCache sync.Map // ip → host ("" mientras se busca)
 
+var cacheN atomic.Int64 // entradas en dnsCache + ownerCache
+
+// trimCaches: tras muchas horas abierto, las cachés de IP no crecen sin fin.
+func trimCaches() {
+	if cacheN.Add(1) < 20000 {
+		return
+	}
+	cacheN.Store(0)
+	dnsCache.Range(func(k, _ any) bool { dnsCache.Delete(k); return true })
+	ownerCache.Range(func(k, _ any) bool { ownerCache.Delete(k); return true })
+}
+
 func lookupHost(ip string) string {
 	if v, ok := dnsCache.Load(ip); ok {
 		return v.(string)
 	}
+	trimCaches()
 	dnsCache.Store(ip, "")
 	go func() {
 		names, err := net.LookupAddr(ip)
@@ -606,6 +674,7 @@ func ipOwner(ip string) (string, string) {
 		return x[0], x[1]
 	}
 	ownerCache.Store(ip, [2]string{})
+	trimCaches()
 	go func() {
 		q := CymruQuery(ip)
 		if q == "" {

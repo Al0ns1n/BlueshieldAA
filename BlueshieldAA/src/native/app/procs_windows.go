@@ -9,7 +9,7 @@ import (
 )
 
 func Processes() ProcOut {
-	collector.touch() // CPU por proceso (contadores de rendimiento)
+	collector.touchHeavy() // CPU por proceso (contadores de rendimiento)
 	nc := map[int]int{}
 	for _, c := range NetConns(false) {
 		if c.State == "Established" {

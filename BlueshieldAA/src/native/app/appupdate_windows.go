@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -26,6 +27,9 @@ func isStoreID(id string) bool {
 
 // updatedNow mira si la versión instalada ya es la nueva.
 func updatedNow(wg string, it *Item, from string) (string, bool) {
+	if v := quickVersion(it); v != "" && versionIsNew(v, it, from) {
+		return v, true
+	}
 	v := installedVersion(wg, it.Arg)
 	if v == "" {
 		return "", false
@@ -37,6 +41,13 @@ func updatedNow(wg string, it *Item, from string) (string, bool) {
 		return v, true
 	}
 	return v, false
+}
+
+func versionIsNew(v string, it *Item, from string) bool {
+	if it.Available != "" && it.Available != "-" && CompareVersions(v, it.Available) >= 0 {
+		return true
+	}
+	return from != "" && from != "-" && !strings.ContainsAny(from, "<>") && CompareVersions(v, from) > 0
 }
 
 func waitUpdated(e *Engine, wg string, it *Item, from string, wait time.Duration) (string, bool) {
@@ -57,7 +68,7 @@ func waitUpdated(e *Engine, wg string, it *Item, from string, wait time.Duration
 // appInfoFor: icono registrado y carpeta de instalación del programa.
 func appInfoFor(e *Engine, name string) (icon, loc string) {
 	key := NameKey(name)
-	for _, a := range InstalledApps(e) {
+	for _, a := range appsQuick(false) {
 		k := NameKey(a.Name)
 		// igual, o el nombre de winget recortado («Microsoft Visual C++ 2015-2022…»); nunca al
 		// revés: «Python» no es «Python Launcher».
@@ -221,7 +232,55 @@ func holdersOfAll(dirs []string, known []procInfo) []procInfo {
 
 // openURLAsUser abre una web o enlace con el navegador del usuario, sin permisos de administrador.
 func openURLAsUser(u string) {
-	_ = exec.Command(filepath.Join(os.Getenv("WINDIR"), "explorer.exe"), u).Start()
+	explorer := filepath.Join(os.Getenv("WINDIR"), "explorer.exe")
+	l := strings.ToLower(u)
+	if !strings.HasPrefix(l, "https://") && !strings.HasPrefix(l, "http://") {
+		// solo Ajustes, la Tienda o algo que ha creado la propia app (un informe, una carpeta):
+		// nunca un programa o una ruta de red que venga de fuera (p. ej. la «web» de un programa)
+		ok := strings.HasPrefix(l, "ms-settings:") || strings.HasPrefix(l, "ms-windows-store:")
+		if !ok && filepath.IsAbs(u) && !strings.HasPrefix(u, `\\`) {
+			if fi, err := os.Stat(u); err == nil {
+				ext := strings.ToLower(filepath.Ext(u))
+				ok = fi.IsDir() || ext == ".html" || ext == ".htm" || ext == ".txt" || ext == ".json"
+			}
+		}
+		if ok {
+			_ = exec.Command(explorer, u).Start()
+		}
+		return
+	}
+	// Las direcciones web largas (bajas de correo, con comas, «&», «=»…) el Explorador las
+	// malinterpreta y abre «Documentos». Se le da un acceso directo a internet (.url), que sí
+	// abre siempre el navegador predeterminado, y como el usuario normal.
+	if p, err := writeURLShortcut(u); err == nil {
+		_ = exec.Command(explorer, p).Start()
+		return
+	}
+	shellOpen(u, "")
+}
+
+// writeURLShortcut crea un .url temporal (se borran solos al minuto, en la siguiente apertura).
+func writeURLShortcut(u string) (string, error) {
+	if strings.ContainsAny(u, "\r\n") {
+		return "", errors.New("dirección no válida")
+	}
+	dir, _ := dataDir()
+	if dir == "" {
+		return "", errors.New("sin carpeta de datos")
+	}
+	dir = filepath.Join(dir, "enlaces")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if old, _ := os.ReadDir(dir); old != nil {
+		for _, f := range old {
+			if i, err := f.Info(); err == nil && time.Since(i.ModTime()) > time.Minute {
+				os.Remove(filepath.Join(dir, f.Name()))
+			}
+		}
+	}
+	p := filepath.Join(dir, fmt.Sprintf("enlace-%d.url", time.Now().UnixNano()))
+	return p, os.WriteFile(p, []byte("[InternetShortcut]\r\nURL="+u+"\r\n"), 0o600)
 }
 
 // openAsUser abre un programa como el usuario normal (sin permisos de administrador): se crea

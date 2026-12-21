@@ -507,11 +507,11 @@ func persistNative() []PersistEntry {
 		}
 		rel, _ := filepath.Rel(tasks, p)
 		if d.IsDir() {
-			if strings.EqualFold(rel, "Microsoft") {
-				return filepath.SkipDir
-			}
 			return nil
 		}
+		// las de Microsoft solo cuentan si apuntan a algo raro: el malware se esconde a menudo
+		// en \Microsoft\Windows\… con un nombre que parece del sistema
+		inMS := strings.HasPrefix(strings.ToLower(rel), `microsoft\`)
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return nil
@@ -520,7 +520,11 @@ func persistNative() []PersistEntry {
 		for _, m := range reTaskCmd.FindAllStringSubmatch(decodeTaskXML(b), -1) {
 			acts = append(acts, strings.TrimSpace(xmlUnesc(strings.TrimSpace(m[1]))+" "+xmlUnesc(strings.TrimSpace(m[2]))))
 		}
-		r = append(r, PersistEntry{Kind: "task", Name: `\` + rel, Cmd: strings.Join(acts, " ; ")})
+		cmd := strings.Join(acts, " ; ")
+		if inMS && !msTaskOdd(cmd) {
+			return nil
+		}
+		r = append(r, PersistEntry{Kind: "task", Name: `\` + rel, Cmd: cmd})
 		return nil
 	})
 	// servicios con inicio automático
@@ -534,6 +538,9 @@ func persistNative() []PersistEntry {
 			cf, err := s.Config()
 			s.Close()
 			if err == nil && cf.StartType == mgr.StartAutomatic {
+				if cf.ServiceType&0x80 != 0 { // copia por usuario («cbdhsvc_7c1e7»): el sufijo cambia en cada inicio de sesión
+					n = stripUserSvcSuffix(n)
+				}
 				r = append(r, PersistEntry{Kind: "service", Name: n, Cmd: expandEnv(cf.BinaryPathName)})
 			}
 		}

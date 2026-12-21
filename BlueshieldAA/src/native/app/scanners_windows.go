@@ -3,6 +3,8 @@
 package main
 
 import (
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,24 +135,138 @@ func registerScanners(e *Engine) {
 		if !wantWU {
 			return nil, nil
 		}
-		l, err := wuPending()
-		if err != nil {
-			return nil, err
+		items, err := wuScanCapped(e)
+		var waiting bool
+		items, waiting = wuApplyDone(e, items)
+		if err == nil && (wuRebootPending() || waiting) {
+			items = append([]*Item{wuRebootItem()}, items...)
 		}
-		var items []*Item
-		for _, u := range l {
-			st := "Actualizar"
-			if u.Sev == "Critical" || u.Sev == "Important" {
-				st = "Vulnerable"
-			}
-			it := &Item{ID: "wu:" + u.ID, Category: "Windows", Name: u.T, Status: st, Action: "winupdate", Arg: u.ID, Reboot: u.Reboot, Available: ternary(u.KB != "", "KB"+u.KB, "-"),
-				Detail: "Actualización de Windows pendiente" + ternary(u.Cat != "", " ("+u.Cat+")", "") + "." + ternary(u.Sev != "", " Gravedad según Microsoft: "+sevES(u.Sev)+".", "") + ternary(u.Reboot, " Necesita reiniciar.", "")}
-			items = append(items, it)
-		}
-		return items, nil
+		return items, err
 	}})
+}
+
+// Windows Update a veces tarda muchos minutos en contestar (sobre todo si está preparando algo
+// por su cuenta). La búsqueda no espera más de 75 s: si no ha terminado, se dejan los resultados
+// anteriores y los nuevos aparecen solos cuando Windows conteste.
+var wuRun struct {
+	sync.Mutex
+	ch chan wuResult
+}
+
+type wuResult struct {
+	l   []wuUpdate
+	err error
+}
+
+func wuScanCapped(e *Engine) ([]*Item, error) {
+	wuRun.Lock()
+	ch := wuRun.ch
+	if ch == nil { // no hay ninguna búsqueda de Windows Update en marcha: se lanza una
+		ch = make(chan wuResult, 1)
+		wuRun.ch = ch
+		go func() {
+			t0 := time.Now()
+			l, err := wuPending()
+			wuRun.Lock()
+			wuRun.ch = nil
+			wuRun.Unlock()
+			r := wuResult{l, err}
+			select {
+			case ch <- r: // alguien la está esperando
+			default: // ya nadie espera: se colocan los resultados directamente
+				if err == nil {
+					e.replaceCats([]string{"Windows"}, wuItems(l))
+					e.St.SaveItems(e.Items())
+					e.Log("ok", "✔ Windows Update terminó de buscar en segundo plano (%.0f s): %d pendiente(s).", time.Since(t0).Seconds(), len(l))
+				}
+			}
+		}()
+	}
+	wuRun.Unlock()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil, r.err
+		}
+		return wuItems(r.l), nil
+	case <-time.After(75 * time.Second):
+		e.Log("info", "Windows Update está tardando en contestar; se deja buscando en segundo plano y lo nuevo aparecerá solo.")
+		var keep []*Item
+		for _, it := range e.Items() {
+			if it.Category == "Windows" && it.ID != "wu:reboot" {
+				keep = append(keep, it)
+			}
+		}
+		return keep, nil
+	}
+}
+
+func wuItems(l []wuUpdate) []*Item {
+	var items []*Item
+	for _, u := range l {
+		st := "Actualizar"
+		if u.Sev == "Critical" || u.Sev == "Important" {
+			st = "Vulnerable"
+		}
+		it := &Item{ID: "wu:" + u.ID, Category: "Windows", Name: u.T, Status: st, Action: "winupdate", Arg: u.ID, Reboot: u.Reboot, Available: ternary(u.KB != "", "KB"+u.KB, "-"),
+			Detail: "Actualización de Windows pendiente" + ternary(u.Cat != "", " ("+u.Cat+")", "") + "." + ternary(u.Sev != "", " Gravedad según Microsoft: "+sevES(u.Sev)+".", "") + ternary(u.Reboot, " Necesita reiniciar.", "")}
+		items = append(items, it)
+	}
+	return items
 }
 
 func sevES(s string) string {
 	return map[string]string{"Critical": "crítica", "Important": "importante", "Moderate": "moderada", "Low": "baja"}[s]
+}
+
+// wuRebootPending: Windows tiene una actualización a medias y no instalará otras hasta reiniciar.
+func wuRebootPending() bool {
+	return regExists(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired`) ||
+		regExists(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending`)
+}
+
+func wuRebootItem() *Item {
+	return &Item{ID: "wu:reboot", Category: "Windows", Name: "Reiniciar para terminar las actualizaciones", Status: "Vulnerable", Action: "reboot", Current: "Reinicio pendiente", Available: "-",
+		Detail: "Windows tiene una actualización a medias que necesita reiniciar. Hasta que reinicies, Windows no deja instalar ninguna otra (ni desde aquí ni desde Configuración). Guarda tu trabajo y reinicia; al volver, las demás se instalarán con normalidad."}
+}
+
+// Actualizaciones ya instaladas que esperan al reinicio: Windows las sigue ofreciendo hasta
+// reiniciar, así que se recuerdan (hasta el próximo arranque) para no pedirlas otra vez.
+type wuDone struct {
+	Boot int64           `json:"boot"` // arranque del equipo (en segundos, redondeado)
+	IDs  map[string]bool `json:"ids"`
+}
+
+func bootStamp() int64 {
+	up := time.Duration(windows.DurationSinceBoot())
+	return time.Now().Add(-up).Unix() / 60 // al minuto: no baila entre lecturas
+}
+
+func wuDoneLoad(e *Engine) wuDone {
+	var d wuDone
+	_ = readJSON(filepath.Join(e.St.Dir, "wu-instaladas.json"), &d)
+	if b := bootStamp(); d.Boot < b-1 || d.Boot > b+1 || d.IDs == nil { // se ha reiniciado: ya no valen
+		d = wuDone{Boot: b, IDs: map[string]bool{}}
+	}
+	return d
+}
+
+func wuDoneMark(e *Engine, id string) {
+	d := wuDoneLoad(e)
+	d.IDs[id] = true
+	_ = writeJSON(filepath.Join(e.St.Dir, "wu-instaladas.json"), d)
+}
+
+// wuApplyDone: lo instalado a falta de reiniciar sale como «Pendiente de reinicio».
+func wuApplyDone(e *Engine, items []*Item) ([]*Item, bool) {
+	d := wuDoneLoad(e)
+	any := false
+	for _, it := range items {
+		if d.IDs[it.Arg] {
+			it.Status, it.Current, it.Reboot, it.Action = "Pendiente", "Instalada", true, "reboot"
+			it.Detail = "Ya está instalada: falta reiniciar el equipo para que se aplique (Windows la seguirá mostrando en Configuración hasta entonces). El botón reinicia el equipo con 5 minutos de aviso."
+			any = true
+		}
+	}
+	return items, any
 }

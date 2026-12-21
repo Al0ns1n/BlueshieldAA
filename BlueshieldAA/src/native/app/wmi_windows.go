@@ -6,6 +6,7 @@ package main
 // Administrador de tareas o Seguridad de Windows para leer el estado del equipo.
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -382,22 +383,61 @@ func wuSearch(criteria string) ([]wuUpdate, error) {
 }
 
 // wuInstall descarga e instala una actualización por su UpdateID. Devuelve si pide reiniciar.
+// comCode: el código de error real de una llamada COM (dentro de DISP_E_EXCEPTION viene el bueno).
+func comCode(err error) uint32 {
+	var oe *ole.OleError
+	if errors.As(err, &oe) {
+		if ex, ok := oe.SubError().(ole.EXCEPINFO); ok && ex.SCODE() != 0 {
+			return ex.SCODE()
+		}
+		return uint32(oe.Code())
+	}
+	return 0
+}
+
+var errWUReboot = errors.New("Windows tiene una actualización a medias y no deja instalar más hasta que reinicies el equipo. Reinicia (puedes usar «Reiniciar para terminar las actualizaciones» de esta lista) y luego vuelve a intentarlo")
+
+func wuErr(stage string, err error) error {
+	if c := comCode(err); c != 0 {
+		return fmt.Errorf("%s: %s", stage, wuErrText(c))
+	}
+	return fmt.Errorf("%s: %v", stage, err)
+}
+
+// wuInstall descarga e instala una actualización con el propio agente de Windows Update.
+// Espera si Windows está instalando otra cosa, comprueba la descarga y explica el error real.
 func wuInstall(e *Engine, updateID string) (reboot bool, err error) {
+	for try := 1; try <= 3; try++ {
+		var retry bool
+		reboot, retry, err = wuInstallOnce(e, updateID)
+		if err == nil || !retry {
+			return
+		}
+		e.Out(fmt.Sprintf("%v. Se vuelve a intentar en 20 s (intento %d de 3)…", err, try+1))
+		time.Sleep(20 * time.Second)
+	}
+	return
+}
+
+func wuInstallOnce(e *Engine, updateID string) (reboot, retry bool, err error) {
 	err = comDo(func() error {
 		sess, err := comObject("Microsoft.Update.Session")
 		if err != nil {
-			return err
+			return wuErr("no se puede abrir Windows Update", err)
 		}
 		defer sess.Release()
+		_, _ = oleutil.PutProperty(sess, "ClientApplicationID", AppName)
 		sv, err := oleutil.CallMethod(sess, "CreateUpdateSearcher")
 		if err != nil {
-			return err
+			return wuErr("no se puede buscar", err)
 		}
 		searcher := sv.ToIDispatch()
 		defer searcher.Release()
+		e.Out("Localizando la actualización en Windows Update…")
 		rv, err := oleutil.CallMethod(searcher, "Search", "UpdateID='"+strings.ReplaceAll(updateID, "'", "")+"'")
 		if err != nil {
-			return err
+			retry = wuRetryable(comCode(err))
+			return wuErr("no se pudo localizar", err)
 		}
 		res := rv.ToIDispatch()
 		defer res.Release()
@@ -406,60 +446,140 @@ func wuInstall(e *Engine, updateID string) (reboot bool, err error) {
 			return err
 		}
 		defer ups.Release()
-		if toI64(getProp(ups, "Count")) == 0 {
-			return nil // ya instalada
-		}
 		coll, err := comObject("Microsoft.Update.UpdateColl")
 		if err != nil {
 			return err
 		}
 		defer coll.Release()
-		for i := 0; i < int(toI64(getProp(ups, "Count"))); i++ {
+		n, need := int(toI64(getProp(ups, "Count"))), 0
+		for i := 0; i < n; i++ {
 			u, err := getObj(ups, "Item", i)
 			if err != nil {
 				continue
+			}
+			if toBool(getProp(u, "IsInstalled")) {
+				u.Release()
+				continue
+			}
+			if toBool(getProp(u, "IsHidden")) {
+				_, _ = oleutil.PutProperty(u, "IsHidden", false) // la ocultó alguien: si la pides, se instala
 			}
 			if !toBool(getProp(u, "EulaAccepted")) {
 				_, _ = oleutil.CallMethod(u, "AcceptEula")
 			}
 			_, _ = oleutil.CallMethod(coll, "Add", u)
+			need++
 			u.Release()
+		}
+		if need == 0 {
+			e.Out("Ya estaba instalada (o Windows la ha sustituido por otra más nueva).")
+			return nil
+		}
+		// ¿está Windows instalando otra cosa? se espera hasta 15 min en vez de fallar
+		iv, err := oleutil.CallMethod(sess, "CreateUpdateInstaller")
+		if err != nil {
+			return wuErr("no se puede preparar la instalación", err)
+		}
+		ins := iv.ToIDispatch()
+		defer ins.Release()
+		if toBool(getProp(ins, "RebootRequiredBeforeInstallation")) {
+			return errWUReboot
+		}
+		for w := 0; toBool(getProp(ins, "IsBusy")) && w < 18; w++ {
+			if w == 0 {
+				e.Out("Windows Update está instalando otra cosa; se espera a que termine (hasta 3 min)…")
+			}
+			time.Sleep(10 * time.Second)
 		}
 		e.Out("Descargando la actualización…")
 		dv, err := oleutil.CallMethod(sess, "CreateUpdateDownloader")
 		if err != nil {
-			return err
+			return wuErr("no se puede descargar", err)
 		}
 		dl := dv.ToIDispatch()
 		defer dl.Release()
+		_, _ = oleutil.PutProperty(dl, "Priority", 3) // alta: es lo que el usuario está esperando
 		if _, err := oleutil.PutProperty(dl, "Updates", coll); err != nil {
 			return err
 		}
-		if _, err := oleutil.CallMethod(dl, "Download"); err != nil {
-			return fmt.Errorf("no se pudo descargar: %v", err)
-		}
-		e.Out("Instalando la actualización…")
-		iv, err := oleutil.CallMethod(sess, "CreateUpdateInstaller")
+		drv, err := oleutil.CallMethod(dl, "Download")
 		if err != nil {
-			return err
+			retry = wuRetryable(comCode(err))
+			return wuErr("no se pudo descargar", err)
 		}
-		ins := iv.ToIDispatch()
-		defer ins.Release()
+		dres := drv.ToIDispatch()
+		dcode := toI64(getProp(dres, "ResultCode"))
+		if dcode != 2 && dcode != 3 {
+			h := wuItemHR(dres)
+			dres.Release()
+			retry = wuRetryable(h)
+			if h != 0 {
+				return fmt.Errorf("no se pudo descargar: %s", wuErrText(h))
+			}
+			return fmt.Errorf("no se pudo descargar (resultado %d)", dcode)
+		}
+		dres.Release()
+		e.Out("Instalando la actualización (puede tardar varios minutos)…")
+		_, _ = oleutil.PutProperty(ins, "AllowSourcePrompts", false)
+		_, _ = oleutil.PutProperty(ins, "ForceQuiet", true)
 		if _, err := oleutil.PutProperty(ins, "Updates", coll); err != nil {
 			return err
 		}
 		xv, err := oleutil.CallMethod(ins, "Install")
 		if err != nil {
-			return fmt.Errorf("no se pudo instalar: %v", err)
+			c := comCode(err)
+			retry = wuRetryable(c)
+			if c == 0x80240044 || c == 0x80070005 {
+				// algunas versiones no aceptan instalar en silencio desde fuera: sin ForceQuiet
+				_, _ = oleutil.PutProperty(ins, "ForceQuiet", false)
+				if xv2, err2 := oleutil.CallMethod(ins, "Install"); err2 == nil {
+					xv, err = xv2, nil
+				}
+			}
+			if err != nil {
+				return wuErr("no se pudo instalar", err)
+			}
 		}
 		x := xv.ToIDispatch()
 		defer x.Release()
 		code := toI64(getProp(x, "ResultCode"))
-		if code != 2 && code != 3 {
-			return fmt.Errorf("código de resultado de Windows Update: %d", code)
-		}
 		reboot = toBool(getProp(x, "RebootRequired"))
+		if code != 2 && code != 3 {
+			h := wuItemHR(x)
+			if h == 0x8024A105 || h == 0x80240030 {
+				return errWUReboot
+			}
+			if h == 0x80242014 { // se termina al reiniciar: no es un fallo
+				reboot = true
+				return nil
+			}
+			retry = wuRetryable(h)
+			if h != 0 {
+				return fmt.Errorf("no se pudo instalar: %s", wuErrText(h))
+			}
+			return fmt.Errorf("no se pudo instalar (resultado %d)", code)
+		}
 		return nil
 	})
 	return
+}
+
+// wuItemHR: el código de error de la primera actualización que falló en un resultado.
+func wuItemHR(res *ole.IDispatch) uint32 {
+	if h := uint32(toI64(getProp(res, "HResult"))); h != 0 {
+		return h
+	}
+	for i := 0; i < 8; i++ {
+		v, err := oleutil.CallMethod(res, "GetUpdateResult", i)
+		if err != nil {
+			break
+		}
+		r := v.ToIDispatch()
+		h := uint32(toI64(getProp(r, "HResult")))
+		r.Release()
+		if h != 0 {
+			return h
+		}
+	}
+	return 0
 }

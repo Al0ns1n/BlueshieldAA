@@ -131,6 +131,29 @@ var appsCache struct {
 }
 
 // InstalledApps: todo lo instalado (programas para todos, para el usuario y apps de la Tienda).
+// appsQuick: lista de programas para buscar carpetas y versiones durante una actualización.
+// Usa la lista guardada si es reciente; si no (o si fresh), lee solo el registro, sin las apps
+// de la Tienda ni tamaños, que es lo que tarda.
+func appsQuick(fresh bool) []InstalledApp {
+	if !fresh {
+		appsCache.Lock()
+		l, at := appsCache.list, appsCache.at
+		appsCache.Unlock()
+		if l != nil && time.Since(at) < 10*time.Minute {
+			return l
+		}
+	}
+	var l []InstalledApp
+	readUninstall(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, "Todos los usuarios", "64 bits", &l)
+	readUninstall(registry.LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall`, "Todos los usuarios", "32 bits", &l)
+	if sid := desktopUserSID(); sid != "" {
+		readUninstall(registry.USERS, sid+`\Software\Microsoft\Windows\CurrentVersion\Uninstall`, "Solo este usuario", "64 bits", &l)
+	} else {
+		readUninstall(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall`, "Solo este usuario", "64 bits", &l)
+	}
+	return l
+}
+
 func InstalledApps(e *Engine) []InstalledApp {
 	var l []InstalledApp
 	readUninstall(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, "Todos los usuarios", "64 bits", &l)

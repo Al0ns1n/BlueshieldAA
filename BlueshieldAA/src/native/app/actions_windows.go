@@ -3,7 +3,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"net"
 	"os"
@@ -38,13 +40,21 @@ func registerActions(e *Engine) {
 		e.SetSub("Descargando e instalando con Windows Update", -1)
 		e.Cmd("Windows Update: instalar %s", it.Arg)
 		reboot, err := wuInstall(e, it.Arg)
-		if err != nil {
+		if errors.Is(err, errWUReboot) {
 			return "", err
+		}
+		if err != nil {
+			// plan B: que lo haga la propia Configuración de Windows (se abre buscando)
+			openURLAsUser("ms-settings:windowsupdate-action")
+			return "", fmt.Errorf("%v. Se ha abierto Configuración → Windows Update para que la instale Windows directamente", err)
 		}
 		if reboot {
 			it.Reboot = true
+			wuDoneMark(e, it.Arg)
+			e.Out("Instalada. Falta reiniciar el equipo para que se aplique.")
 			return "Pendiente", nil
 		}
+		wuDoneMark(e, it.Arg) // por si Windows aún la lista un rato
 		return "Actualizado", nil
 	}))
 
@@ -132,6 +142,10 @@ func registerActions(e *Engine) {
 		return "Al día", nil
 	}))
 	e.AddAction("restorepoint", need(func(e *Engine, it *Item) (string, error) {
+		e.SetSub("Mirando si ya hay un punto de restauración reciente", -1)
+		if t := lastRestorePoint(); !t.IsZero() && time.Since(t) < 12*time.Hour {
+			return "Reciente", nil
+		}
 		e.SetSub("Guardando una copia del estado de Windows", -1)
 		e.Cmd("Restaurar sistema: crear punto «BlueShieldAA antes de cambios»")
 		// Windows solo deja crear uno cada 24 h salvo que se cambie la frecuencia
@@ -280,8 +294,92 @@ func closeGracefully(e *Engine, l []procInfo) bool {
 }
 
 // installedVersion: versión que winget ve instalada ahora mismo.
+// wingetSource: «winget» para los paquetes normales y «msstore» para los de la Tienda. Indicar la
+// fuente evita que winget consulte también la Microsoft Store, que es lo que más tarda.
+func wingetSource(id string) string {
+	if isStoreID(id) {
+		return "msstore"
+	}
+	if strings.Contains(id, ".") {
+		return "winget"
+	}
+	return ""
+}
+
+// quickVersion: versión instalada leyendo el registro (milisegundos). Si no se encuentra el
+// programa por su nombre, se pregunta a winget como antes.
+func quickVersion(it *Item) string {
+	key := NameKey(it.Name)
+	for _, a := range appsQuick(true) {
+		if k := NameKey(a.Name); (k == key || len(key) >= 6 && strings.HasPrefix(k, key)) && a.Version != "" {
+			return a.Version
+		}
+	}
+	return installedVersion(wingetPath(), it.Arg)
+}
+
+// RestorePoint: un punto de restauración de Windows.
+type RestorePoint struct {
+	Seq  int    `json:"seq"`
+	Desc string `json:"desc"`
+	When string `json:"when"`
+	Ours bool   `json:"ours"`
+}
+
+// listRestorePoints: todos los puntos de restauración del equipo.
+func listRestorePoints() []RestorePoint {
+	rows, err := wmiQuery(`root\default`, "SELECT SequenceNumber, Description, CreationTime FROM SystemRestore")
+	if err != nil {
+		return nil
+	}
+	var l []RestorePoint
+	for _, r := range rows {
+		d := fmt.Sprint(r["Description"])
+		l = append(l, RestorePoint{Seq: int(toI64(r["SequenceNumber"])), Desc: d, When: cimTime(r["CreationTime"]).Format("02/01/2006 15:04"), Ours: strings.HasPrefix(d, "BlueShieldAA")})
+	}
+	return l
+}
+
+var pSRRemove = windows.NewLazySystemDLL("srclient.dll").NewProc("SRRemoveRestorePoint")
+
+// removeOurRestorePoints borra solo los que creó BlueShieldAA. Devuelve cuántos.
+func removeOurRestorePoints() (int, error) {
+	if err := pSRRemove.Find(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range listRestorePoints() {
+		if !p.Ours {
+			continue
+		}
+		if r, _, _ := pSRRemove.Call(uintptr(uint32(p.Seq))); r == 0 {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// lastRestorePoint: fecha del punto de restauración más reciente (de quien sea).
+func lastRestorePoint() time.Time {
+	rows, err := wmiQuery(`root\default`, "SELECT CreationTime FROM SystemRestore")
+	if err != nil {
+		return time.Time{}
+	}
+	var best time.Time
+	for _, r := range rows {
+		if t := cimTime(r["CreationTime"]); t.After(best) {
+			best = t
+		}
+	}
+	return best
+}
+
 func installedVersion(wg, id string) string {
-	out, _, err := runExe(2*time.Minute, wg, "list", "--id", id, "--exact", "--accept-source-agreements", "--disable-interactivity")
+	args := []string{"list", "--id", id, "--exact", "--accept-source-agreements", "--disable-interactivity"}
+	if src := wingetSource(id); src != "" {
+		args = append(args, "--source", src)
+	}
+	out, _, err := runExe(2*time.Minute, wg, args...)
 	if err != nil {
 		return ""
 	}
@@ -308,13 +406,16 @@ func runWinget(e *Engine, wg string, it *Item, args []string) (WingetResult, err
 		if res.OK || !res.Retry || attempt == 2 {
 			break
 		}
-		e.Log("warn", "Hay otra instalación en marcha; se reintenta dentro de 60 s…")
+		e.Log("warn", "Hay otra instalación en marcha; se reintenta dentro de 20 s…")
 		e.SetSub("Esperando a que termine otra instalación", -1)
-		time.Sleep(60 * time.Second)
+		time.Sleep(20 * time.Second)
 	}
 	if res.OK {
 		e.SetSub("Comprobando la versión instalada", -1)
-		now := installedVersion(wg, it.Arg)
+		now := quickVersion(it)
+		if now != "" && it.Available != "" && it.Available != "-" && CompareVersions(now, it.Available) < 0 {
+			now = installedVersion(wg, it.Arg) // el registro puede tener una entrada vieja: que lo confirme winget
+		}
 		if now != "" && it.Available != "" && it.Available != "-" && CompareVersions(now, it.Available) < 0 && !res.Reboot {
 			res.OK = false
 			res.Message = fmt.Sprintf("El instalador terminó sin error, pero la versión instalada sigue siendo %s (se esperaba %s).", now, it.Available)
@@ -358,6 +459,9 @@ func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
 		}
 	}
 	args := []string{"upgrade", "--id", it.Arg, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--include-unknown"}
+	if src := wingetSource(it.Arg); src != "" {
+		args = append(args, "--source", src) // no preguntar a la Microsoft Store si no es suyo (es lo más lento)
+	}
 	res, err := runWinget(e, wg, it, args)
 	if err != nil {
 		return "", err

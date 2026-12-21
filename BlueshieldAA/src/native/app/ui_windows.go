@@ -8,6 +8,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,6 +59,8 @@ func (a *App) bind() {
 		}
 		return out
 	})
+	b("caCopy", func(text string) string { return errStr(clipboardSet(text)) })
+	b("caPaste", func() string { t, _ := clipboardGet(); return t })
 	b("caState", func(ver, logNext int) StateOut { return e.State(ver, logNext) })
 	b("caScan", func() { go e.Scan(false) })
 	b("caStartupScan", func() {
@@ -204,6 +207,17 @@ func (a *App) bind() {
 	b("caSbPoll", func(id string) SBPoll { return SandboxPoll(id) })
 	b("caSbShot", func(id, name string) string { return SandboxShot(id, name) })
 	b("caSbStop", func(id string) { SandboxStop(id) })
+	b("caRouterAudit", func(findDevices bool) *RouterAudit { return RouterAuditRun(a, findDevices) })
+	b("caRouterLast", func() *RouterAudit { routerMu.Lock(); defer routerMu.Unlock(); return routerLast })
+	b("caRouterAlias", func(mac, alias string) string { return RouterSetAlias(a, mac, alias) })
+	b("caFwBlockIP", func(ip string) string { return FwBlockIP(e, ip) })
+	b("caFwState", func() FwStatus { fwWatch(a); return FwState() })
+	b("caFwNews", func() []FwApp { return FwNews() })
+	b("caFwSetApp", func(path, mode string) string { return FwSetApp(e, path, mode) })
+	b("caFwShield", func(on bool) string { return FwSetShield(e, on) })
+	b("caFwEnable", func() string { return errStr(firewallEnable("")) })
+	b("caFwCut", func(on bool) string { return FwSetCut(a, on) })
+	b("caSbReport", func(id string) string { return SandboxReport(a, id) })
 
 	// ---- explorador de espacio (Mantenimiento → Limpieza) ----
 	b("caDrives", func() []DriveInfo { return Drives() })
@@ -232,12 +246,23 @@ func (a *App) bind() {
 		case what == "wu":
 			openURLAsUser("ms-settings:windowsupdate")
 		case strings.HasPrefix(what, "CVE-"):
-			openURLAsUser("https://nvd.nist.gov/vuln/detail/" + what)
+			openURLAsUser("https://www.cve.org/CVERecord?id=" + url.QueryEscape(what))
 		case what == "kev":
 			openURLAsUser("https://www.cisa.gov/known-exploited-vulnerabilities-catalog")
 		}
 		return ""
 	})
+	b("caEvLive", func(after map[string]uint64, hours int) map[string]any { return EvLive(after, hours) })
+	b("caRestorePoints", func() []RestorePoint { return listRestorePoints() })
+	b("caRestoreClean", func() map[string]any {
+		n, err := removeOurRestorePoints()
+		if err != nil {
+			return map[string]any{"err": err.Error()}
+		}
+		e.Log("ok", "Borrados %d punto(s) de restauración creados por BlueShieldAA.", n)
+		return map[string]any{"n": n}
+	})
+	b("caCVECard", func(id string) CVECard { return FetchCVECard(id, getKEV()) })
 	b("caAppUninstall", func(id string) string { return AppUninstall(e, id) })
 	b("caAppReveal", func(id string) string { return AppReveal(id) })
 	b("caDevices", func() map[string]any { return Devices() })
@@ -258,6 +283,9 @@ func (a *App) bind() {
 
 	// ---- anti-ransomware (guardián + modo contención) ----
 	a.bindGuard(b)
+
+	// ---- correo (bandeja unificada, sitios y bajas) ----
+	a.bindMail(b)
 
 	// ---- Panel de empresa: aún no en la 4.x ----
 	b("caOpenPanel", func() {

@@ -85,6 +85,9 @@ func dataDir() (dir string, portable bool) {
 
 func main() {
 	runtime.LockOSThread()
+	// las DLL solo se cargan de la carpeta de la app y de System32: nunca de la carpeta actual
+	// ni del PATH (si la app portable está en Descargas, una DLL suelta allí no se cuela)
+	_ = windows.SetDefaultDllDirectories(windows.LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
 	// Las tareas programadas de la 3.x (--guard, --agent, --watch, --nightly…) pueden seguir
 	// lanzando este .exe: la 4.0 no las usa, así que sale sin hacer nada.
 	// La 4.1 solo atiende --guardian (tarea del anti-ransomware), --liberar (desbloquear.cmd) y
@@ -162,6 +165,7 @@ func main() {
 	w.SetHtml(html)
 	e.Log("info", "BlueShieldAA %s abierto%s. Datos en %s", AppVersion, ternary(isAdmin(), " con permisos de administrador", " SIN permisos de administrador"), dir)
 	go func() { time.Sleep(25 * time.Second); collector.ensureInfo() }() // ficha del equipo lista para Hardware y Diagnóstico
+	go func() { time.Sleep(8 * time.Second); fwWatch(app) }()            // cortafuegos: qué programas se conectan
 	threatsLoop(e)                                                       // Amenazas en vivo: catálogo de fallos explotados, al arrancar y cada 6 h
 	w.Run()
 	w.Destroy()
@@ -263,7 +267,12 @@ func lockDown(dir string) {
 	if err != nil {
 		return
 	}
-	_ = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	// dueño: Administradores (si alguien creó la carpeta antes que la app, deja de poder
+	// cambiarle los permisos), y lo mismo en la carpeta de arriba (ProgramData\BlueShieldAA)
+	owner, _ := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		_ = windows.SetNamedSecurityInfo(d, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, owner, nil, dacl, nil)
+	}
 }
 
 // ---------- registro de fallos ----------

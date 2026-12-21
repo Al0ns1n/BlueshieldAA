@@ -25,7 +25,7 @@ GOFLAGS=-mod=mod GOPROXY=off GOOS=windows GOARCH=amd64 go vet .
 
 # Programa
 GOFLAGS=-mod=mod GOPROXY=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-H windowsgui" -o BlueShieldAA.exe .
+  go build -trimpath -ldflags "-s -w -H windowsgui -buildid=" -o BlueShieldAA.exe .
 echo "Programa: src/native/app/BlueShieldAA.exe ($(du -h BlueShieldAA.exe | cut -f1))"
 
 # Instalador

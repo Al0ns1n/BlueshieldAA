@@ -1,6 +1,712 @@
 BlueShieldAA - notas de versión
 ================================
 
+5.3.0 (21/12/2026) - Visor de eventos en directo, cortafuegos con listas de malware y explorador nuevo
+-----------------------------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Actualizaciones:
+- Ya no se crea un punto de restauración antes de cada actualización. En Ajustes se ve cuántos
+  dejaron las versiones anteriores y se pueden borrar con un botón (solo los de BlueShieldAA).
+Cortafuegos:
+- Avisa solo cuando hay un motivo, no por cada programa nuevo:
+  · se conecta a un servidor de malware conocido (listas públicas y sin clave de abuse.ch
+    ThreatFox y Feodo Tracker y Spamhaus DROP, que se actualizan solas cada 12 h);
+  · no está firmado y se ejecuta desde Temp, Descargas o el Escritorio;
+  · es una herramienta que usa el malware (PowerShell, mshta, rundll32, certutil…) o un programa
+    de control remoto (AnyDesk, TeamViewer… típicos de las estafas de «soporte técnico»);
+  · usa un puerto típico de malware o de Tor.
+- Lo firmado y normal (navegadores, juegos, Discord, Meta…) se apunta sin molestar.
+- Cada aviso dice por qué salta; los peligrosos en rojo. Se ven en «Para revisar» y en cada
+  destino marcado como «Servidor de malware».
+Visor de eventos:
+- Nuevo visor en directo con TODOS los eventos de Sistema, Aplicación, Seguridad, Instalación,
+  Defender, Windows Update, Cortafuegos, PowerShell y Escritorio remoto, sin abrir el visor de
+  Windows. Se actualiza cada 3 segundos (con pausa), con filtros por registro y por tipo,
+  búsqueda, gráfico por horas y el detalle completo de cada evento.
+- Explicación en español y «¿Es grave?» (normal, inofensivo, revisar, grave) para unos 140
+  eventos habituales (reinicios inesperados, pantallazos azules, fallos de disco, inicios de
+  sesión fallidos, Defender, DCOM 10016…).
+- Los avisos que ya filtraba BlueShieldAA siguen en «Avisos importantes».
+Explorador de carpetas (Limpieza):
+- Mapa de cuadrados rediseñado: un clic para ver qué es, doble clic (o la flecha) para entrar,
+  tecla Retroceso para subir; lo diminuto se agrupa en «Otros»; ficha al pasar el ratón con
+  tamaño, porcentaje y archivos; animación al entrar en una carpeta.
+- Lista al lado con los nombres completos, tamaño y porcentaje; al pasar por una fila se resalta
+  su cuadrado.
+Interfaz:
+- Animaciones nuevas y suaves: entrada de páginas, tarjetas y filas en cascada, ventanas y
+  avisos. Se desactivan solas si Windows tiene las animaciones quitadas.
+- Corregidos: iconos que no existían (salía el de «info»), la página de Limpieza que cortaba el
+  mapa en ventanas bajas.
+- Revisión automática de todas las páginas en claro y oscuro y a 1024, 1280 y 1400 píxeles de
+  ancho, más 2.300 clics de prueba con nombres trampa: sin errores.
+
+5.2.6 (12/12/2026) - Fichas de vulnerabilidades en español
+-----------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- El título va en español («Microsoft Outlook Spoofing Vulnerability» → «Suplantación en
+  Microsoft Outlook»).
+- La descripción se traduce automáticamente (MyMemory, servicio público sin clave; solo se envía
+  el texto público de la vulnerabilidad). Si el traductor no responde, se escribe un resumen propio
+  en español. El original en inglés sigue disponible en «Ver el texto original en inglés».
+- «Qué hacer»: en vez del párrafo de CISA (que habla de normas de la administración de EE. UU.),
+  lo que importa en casa: instalar la actualización o, si no hay, dejar de usar el producto.
+- «Afecta a»: ya no repite el fabricante («Microsoft Microsoft 365») ni pone enlaces como versión.
+- Ficha rediseñada y ordenada: nota de gravedad grande arriba; tres datos clave en fila (¿se está
+  usando en ataques?, probabilidad en 30 días con su barra, y cómo se puede atacar: por Internet,
+  desde tu red, en el propio equipo…); «Qué hacer» destacado; «Qué es»; y debajo, en dos
+  columnas, a qué afecta y los datos técnicos, y la lista de avisos y parches.
+
+5.2.5 (12/12/2026) - Sin avisos falsos de «Servicio nuevo» tras reiniciar
+-------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Windows crea en cada inicio de sesión una copia de algunos servicios para tu usuario
+  (portapapeles «cbdhsvc», notificaciones «WpnUserService», dispositivos conectados
+  «CDPUserSvc», protección web «webthreatdefusersvc»…) con un sufijo al azar, p. ej. «_7c1e7».
+  Al reiniciar cambia el sufijo y salían en Cambios como servicios nuevos. Ahora se reconocen
+  por su nombre sin sufijo y ya no avisan; los que ya tenías en la lista desaparecen al escanear.
+
+5.2.4 (11/12/2026) - Windows Update: lo instalado ya no vuelve a salir
+----------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Las actualizaciones de Windows sí se instalaban, pero Windows las sigue ofreciendo hasta que
+  reinicias, y al volver a buscar BlueShieldAA las ponía otra vez como «Actualizar». Ahora se
+  recuerdan hasta el próximo arranque y salen como «Pendiente · Instalada», con un botón para
+  reiniciar (con 5 minutos de aviso). Tras reiniciar desaparecen solas.
+- Si hay algo a medias, en Actualizaciones aparece primero «Reiniciar para terminar las
+  actualizaciones».
+- Si Windows de verdad no deja instalar hasta reiniciar, se dice claro en vez de quedarse
+  esperando, y la espera cuando Windows Update está ocupado baja de 15 a 3 minutos.
+
+5.2.3 (11/12/2026) - Fichas de vulnerabilidades dentro de la app
+-----------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Las fichas de vulnerabilidades (CVE) abrían la web del NIST (NVD), que a veces está caída.
+  Ahora la ficha se ve dentro de BlueShieldAA: gravedad, si se está explotando (y si la usa el
+  ransomware), probabilidad de que se explote (EPSS), qué hacer, a qué afecta, fechas y enlaces a
+  los avisos y parches del fabricante.
+- Fuentes sin clave: el registro oficial de CVE (CVE.org) y, si no responde, OSV.dev; más el
+  catálogo de explotadas de CISA y EPSS de FIRST.
+- Botones para abrirla en CVE.org, en INCIBE-CERT (en español) o en el NIST.
+
+5.2.2 (11/12/2026) - Instalar actualizaciones de Windows
+--------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Si Windows Update estaba instalando otra cosa, la instalación fallaba sin más. Ahora espera a
+  que termine (hasta 15 min).
+- Se comprueba que la descarga ha ido bien antes de instalar, y si falla por la red o porque
+  Windows estaba ocupado, se reintenta 3 veces.
+- Una actualización oculta en Windows se desoculta si la pides desde aquí.
+- Si Windows no deja instalar en silencio, se vuelve a intentar de la forma normal.
+- Los errores se explican («no hay espacio», «servicio desactivado», «fecha incorrecta»…) en vez
+  de un número, y si aun así no se puede, se abre Configuración → Windows Update para que la
+  instale Windows directamente.
+
+5.2.1 (10/12/2026) - Repaso general: se ve mejor, detecta más y sin textos raros
+-------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Detección:
+- Cambios en el equipo: antes se ignoraba entera la carpeta «Microsoft» del Programador de
+  tareas, y es justo donde se esconde mucho malware con nombres que parecen de Windows. Ahora se
+  revisa: avisa de las tareas de ahí que lanzan algo fuera de Windows / Archivos de programa o
+  con órdenes ocultas.
+- Más señales de arranque sospechoso: PowerShell oculto o con código en Base64, descargas con
+  certutil o bitsadmin, regsvr32 desde Internet, scripts disfrazados, carpeta Temp de Windows.
+Interfaz:
+- Plurales bien escritos en toda la app: «1 conexión», «3 conexiones» (antes «conexión(es)»).
+- Porcentajes que suman 100 (antes podía salir 88 % + 13 %).
+- Tema claro: los números verdes, amarillos y naranjas de Diagnóstico y otras gráficas se leían
+  mal sobre blanco; ahora tienen un tono más oscuro. El texto gris pequeño, más legible. Iniciales
+  de los programas con colores que contrastan con la letra blanca.
+- Ventana pequeña: el menú lateral ya no corta «Actualizaciones» ni «Protección»; la lista de
+  avisos no aprieta las columnas (se esconde «Categoría», que ya sale en el grupo); las pestañas
+  de Limpieza bajan a otra línea en vez de salirse.
+- Diagnóstico: las 7 tarjetas caben en una fila (la de batería ya no queda sola).
+- Seguridad: los identificadores de los avisos también van escapados en todos los atributos.
+Comprobado con una revisión automática de todas las páginas (textos «undefined/NaN», contraste,
+cosas que se salen de la ventana) en ventana grande y pequeña, tema claro y oscuro.
+
+5.2.0 (10/12/2026) - Seguridad del propio programa
+----------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Revisión de seguridad de BlueShieldAA (corre como administrador, así que un fallo suyo es grave):
+- Interfaz: un nombre con comillas (de un programa, una ruta, una entrada de inicio, un
+  remitente…) podía colarse en los botones y ejecutar código dentro de la app. Ahora todos esos
+  textos van protegidos (prueba automática: más de 2.000 clics con nombres trampa, ninguno se
+  ejecuta). Los avisos emergentes también limpian lo que venga de fuera.
+- Bajas de correo: un enlace de baja de un correo malicioso podía hacer que la app llamara a la
+  red de casa (el router, una impresora, un NAS) o al propio equipo. Ahora solo se conecta a
+  direcciones de Internet, también tras redirecciones.
+- «Abrir en el navegador» (correo original): se quitan los scripts y lo que ejecuta código, se
+  guarda solo para tu usuario y se borra a los 10 minutos.
+- Abrir «webs» y carpetas: solo direcciones web, Ajustes, la Tienda o archivos que crea la propia
+  app; nunca un programa ni una ruta de red que venga de fuera.
+- Router: la descripción UPnP y sus órdenes solo se piden a direcciones de la red de casa.
+- Carpeta de datos (versión instalada): su dueño pasa a ser Administradores, también la carpeta
+  de arriba, para que nadie pueda adueñarse de ella antes de instalar.
+- Las DLL solo se cargan de la carpeta de la app y de System32 (no de la carpeta actual ni del
+  PATH).
+- El ejecutable pesa 11 MB en vez de 15 MB (sin información de depuración): arranca y se
+  analiza antes.
+
+5.1.1 (08/12/2026) - «Buscar actualizaciones» ya no se queda esperando
+---------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Si al pulsar «Buscar ahora» había otro repaso en marcha (por ejemplo, el que se hace solo al
+  abrir la app), la búsqueda se ignoraba y había que esperar a que acabara todo. Ahora arranca
+  en el momento, y lo que ya se estaba buscando no se repite.
+- Windows Update a veces tarda muchos minutos en contestar. La búsqueda ya no lo espera más de
+  75 s: los programas salen en cuanto winget termina, y las actualizaciones de Windows aparecen
+  solas cuando Windows conteste.
+- En el registro se ve cuánto tarda cada parte («programas: … en X s», «Windows Update: … en X s»).
+
+5.1.0 (08/12/2026) - Optimización general
+------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Repaso de todo lo que trabaja por dentro, para que no gaste nada que no haga falta:
+- Contadores de rendimiento: los caros (los de cada proceso y los de la gráfica, que recorren
+  todos los procesos del equipo) se leían cada segundo aunque solo estuvieras en «Tráfico en
+  vivo». Ahora solo se leen cuando miras «Diagnóstico» o «Procesos», cada 2 s, y se sueltan
+  cuando dejas de mirarlos. Las consultas de Windows se cierran al terminar (antes quedaban
+  abiertas).
+- Escáner: el anillo de progreso pedía 60 dibujos por segundo solo para cambiar un número cada
+  segundo; ahora uno por segundo. La «lluvia» de fondo va a 20 imágenes por segundo (8 si la
+  ventana está detrás) en vez de 60.
+- Cortafuegos: solo pide la lista de procesos si hay algo conectado a Internet, y guarda su
+  lista cada 3 min en vez de cada minuto.
+- Estado general: con la ventana en segundo plano y nada en marcha, pregunta cada 4 s (antes
+  1,5 s). El aviso de cuarentena pide solo lo que necesita, y nada de esto se hace con la
+  ventana minimizada.
+- Cachés de nombres y dueños de IP con tope (no crecen sin fin si el programa está abierto
+  días), registro de actividad que suelta la memoria vieja al recortarse, y expresiones de
+  búsqueda que se preparaban en cada uso (análisis de archivos, DMARC, UPnP) ahora se preparan
+  una vez.
+
+5.0.4 (08/12/2026) - Mapa de la red más claro y bonito
+-------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- El mapa de «Router y Wi-Fi» va ahora de izquierda a derecha (Internet → router → aparatos)
+  y aprovecha todo el ancho: enlaces curvos con puntos que se mueven (el tráfico), en verde el
+  de este equipo y discontinuo en naranja el de los aparatos nuevos.
+- Iconos propios para cada tipo de aparato, que se deduce del fabricante y del nombre:
+  ordenador, portátil, móvil, tablet, tele, consola, impresora, altavoz, cámara, enchufe o
+  aparato inteligente y router. Los mismos iconos, en color, en la lista de aparatos.
+- El nombre y el fabricante de cada aparato salen al lado de su icono, más grandes.
+- Aviso de programa nuevo ordenado: el texto arriba y los botones («Ver detalles», «Permitir»,
+  «Bloquear») en una fila debajo.
+
+5.0.3 (08/12/2026) - Router y Wi-Fi y Cortafuegos: se puede bajar con la rueda
+------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- En «Router y Wi-Fi» y «Cortafuegos» no se podía bajar con la rueda del ratón. Arreglado.
+- Países: Windows no dibuja las banderas emoji (salían dos letras sueltas). Ahora sale una
+  etiqueta con el código (ES, US, DE…) y el nombre al pasar el ratón. Se aclara que el país es
+  el del registro de la IP: puede ser el de la empresa (Digi aparece como Rumanía).
+- «Sin firmar» ya no sale en programas de Microsoft como msedgewebview2, ni el aviso de
+  programa nuevo para lo instalado por Microsoft en Archivos de programa.
+
+5.0.2 (08/12/2026) - Router y Wi-Fi y Cortafuegos, rediseñados e interactivos
+------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Mismo estilo que «Tráfico en vivo» y «Amenazas en vivo», y casi todo se puede pulsar:
+
+ROUTER Y WI-FI
+- Mapa de tu red: Internet (tu IP pública, operadora y país) → router → cada aparato. Pulsa en
+  cualquiera para ver su ficha.
+- Indicadores (nota, a revisar, aparatos, puertos) que llevan a su apartado, y tarjeta de la
+  Wi-Fi con su ficha completa.
+- «Qué hay que revisar»: cada punto se despliega con «Qué hacer» y botón para abrir la
+  administración del router.
+- Puertos del router desplegables con su explicación (y «Abrir en el navegador» los de web), y
+  puertos UPnP que llevan al aparato al que apuntan.
+- Aparatos: fabricante por su MAC (Apple, Samsung, LG…; se consulta api.macvendors.com sin
+  claves y se guarda), cuándo se vio por primera vez, y puedes ponerles nombre («Móvil de Ana»).
+  Buscador por nombre, IP, MAC o marca.
+- El fabricante del router sale aunque no tenga UPnP (por su MAC).
+
+CORTAFUEGOS
+- Gráfica de programas y conexiones a Internet de los últimos 10 minutos y países a los que se
+  conectan (con banderas).
+- Indicadores que filtran: conectados ahora, nuevos, sospechosos (sin firmar o en Temp,
+  Descargas…) y bloqueados; filtros por tipo de programa.
+- Cada programa se despliega: ruta, empresa, firma digital, primera y última conexión, botones
+  «Abrir su carpeta», «Analizar el archivo» y «Ver en Tráfico en vivo», y la lista de adónde se
+  conecta: servidor, IP, puerto, dueño de la IP, país, veces y si está conectado ahora.
+- Pulsando un destino: ficha con sus datos, enlaces a AbuseIPDB y VirusTotal, y «Bloquear esta
+  IP» (entrada y salida).
+- Vista «Por destino»: a qué empresas y servidores se conecta tu equipo y qué programas lo hacen.
+- Estado del cortafuegos, modo escudo (interruptor) y cortar Internet en una sola franja.
+- El aviso de programa nuevo tiene también «Ver», que lo abre desplegado.
+
+5.0.1 (08/12/2026) - Cortafuegos: menos avisos innecesarios
+-----------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- El aviso «se conecta a Internet por primera vez» ya no sale para:
+  · programas firmados por Microsoft (WebView2, Edge, Office, Teams…),
+  · lo que lanza el propio BlueShieldAA (su ventana usa WebView2),
+  · componentes de Windows.
+  Siguen apareciendo en la lista, por si quieres bloquearlos.
+- Un programa que se actualiza a una carpeta con otra versión
+  (…\Application\158.0.4370.61\…) ya no cuenta como programa nuevo.
+
+5.0.0 (08/12/2026) - Router y Wi-Fi, y Cortafuegos
+---------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Dos apartados nuevos en «Red»:
+
+ROUTER Y WI-FI (auditoría; solo lee: no cambia nada del router ni prueba contraseñas)
+- Nota de la A a la F, con lo que hay que revisar y qué hacer en cada caso.
+- Wi-Fi: nombre, seguridad (abierta, WEP, WPA, WPA2, WPA3) y cifrado (TKIP/AES), banda, canal,
+  estándar (Wi-Fi 5/6…) y señal. En Windows 11 hace falta tener la Ubicación activada.
+- Router: marca y modelo (por UPnP o su página), IP en Internet (detecta CG-NAT), página de
+  administración (con botón para abrirla) y puertos abiertos: Telnet, FTP, SMB, web sin cifrar,
+  UPnP, TR-069…, cada uno explicado.
+- UPnP: si está activado y qué puertos han abierto los programas en el router hacia tu casa (y
+  cuáles apuntan a este equipo).
+- DNS: qué servidores usas y si redirigen dominios que no existen.
+- Fallos muy explotados (CISA KEV) en routers de esa marca, para recordar actualizar el firmware.
+- Aparatos conectados a tu red (IP, nombre, MAC, móviles con MAC privada) y aviso de los nuevos
+  desde la última auditoría. «Buscar todos los aparatos» manda un paquete vacío a cada IP de tu
+  red para que Windows los vea; no se conecta a ninguno.
+
+CORTAFUEGOS (por encima del de Windows, que es el que filtra a nivel del sistema)
+- Lista de programas que se conectan a Internet: conexiones ahora, último destino, servidores
+  distintos, si es de Windows, nuevo (24 h) o en una ubicación sospechosa (Temp, Descargas…).
+- Aviso en una esquina cuando un programa se conecta a Internet por primera vez, con
+  «Bloquear» y «Permitir».
+- Bloquear / desbloquear cada programa con un clic: dos reglas (entrada y salida) del grupo
+  «BlueShieldAA» en el cortafuegos de Windows. No deja bloquear piezas básicas de Windows.
+- Modo escudo: no entra ninguna conexión desde fuera (para Wi-Fi públicas).
+- Cortar Internet: una regla bloquea TODAS las salidas al momento; «Restaurar Internet» la quita.
+- Estado del cortafuegos de Windows por red (dominio, privada, pública) y botón para activarlo.
+- Los programas se apuntan mientras BlueShieldAA está abierto (cada 5 s, muy ligero).
+
+4.9.5 (08/12/2026) - Entorno aislado: sin falsas alarmas de Windows Sandbox
+---------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Al analizar un programa limpio salían avisos que no eran suyos:
+  · «Crea un usuario nuevo» y «Añade un usuario a un grupo»: es Windows Sandbox preparando su
+    propio usuario (WDAGUtilityAccount) al arrancar. Ya no cuentan.
+  · «Ejecuta órdenes de PowerShell (79 bloques)»: era el propio observador de BlueShieldAA.
+    Ahora solo cuenta el PowerShell que lanza el archivo.
+  · Procesos de Windows (wlrmdr, rgnupdt, WMIADAP, LsaIso…) en la lista del archivo: ahora
+    solo salen el archivo y lo que él lanza; lo que arranca Windows por su cuenta se aparta.
+- Lista de procesos normales de Windows ampliada, y se descartan horas imposibles que daba el
+  reloj del entorno al ajustarse.
+
+4.9.4 (08/12/2026) - Entorno aislado: conexiones, servicios, registros e informe completo
+-----------------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Dentro del entorno aislado se encienden (solo allí) los registros de Windows que normalmente
+  están apagados, y el resultado enseña ahora:
+  · A qué intenta conectarse cada proceso: los servidores que busca (DNS) y las conexiones que
+    intenta (IP, puerto, protocolo), también las bloqueadas. Las de Windows salen aparte.
+  · Puertos que abre para recibir conexiones (puertas traseras).
+  · Servicios de Windows que arranca o para (aviso grave si para Defender, el cortafuegos…).
+  · Registros de Windows: procesos con su línea de órdenes, scripts de PowerShell ejecutados,
+    servicios y tareas instalados, usuarios creados, registros borrados, detecciones de
+    Defender y programas que se cuelgan.
+  · Nuevos avisos: servidores típicos del malware (Telegram, Discord, Pastebin, ngrok…),
+    conexiones directas a IP, puertos abiertos, protección parada, registros borrados.
+- Botón «Guardar informe completo»: guarda una página con todo (procesos, conexiones, DNS,
+  servicios, inicio automático, archivos, registros y capturas) en Documentos\BlueShieldAA\
+  Informes y la abre. Se puede imprimir o guardar como PDF desde el navegador.
+- El entorno sigue SIN RED: son las conexiones que el archivo intentó hacer; no salen.
+
+4.9.3 (08/12/2026) - Entorno aislado (Windows Sandbox) arreglado
+-----------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Se abría Windows Sandbox pero no aparecía el archivo ni pasaba nada. Había cuatro fallos:
+  · En Windows 10, Windows Sandbox no sabe poner las carpetas compartidas en C:\bs (eso solo
+    existe en Windows 11): las pone en su Escritorio, y el análisis las buscaba en C:\bs. Ahora
+    las encuentra en los dos sitios.
+  · La carpeta donde el entorno escribe el resultado estaba protegida (solo administradores) y
+    Windows Sandbox la usa como usuario normal: no podía escribir nada. Ahora esa carpeta (solo
+    esa) la puede escribir el entorno.
+  · El script de dentro se guardaba sin la marca UTF-8 y el PowerShell de Windows leía mal
+    las flechas «→» del texto (una de sus letras la toma como comilla): el script ni arrancaba.
+  · El comando de inicio se lanza ahora con cmd.exe y PowerShell con «Bypass» (dentro del
+    entorno aislado, que es desechable).
+- Si el entorno se abre pero el análisis no empieza en 3 minutos, ahora se cierra y explica por
+  qué, en vez de esperar sin decir nada.
+- Los errores de dentro del entorno quedan en errores.txt para poder ver qué ha pasado.
+
+4.9.2 (08/12/2026) - Copiar y pegar funcionan siempre
+------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- «Analizar cabeceras»: no se podía pegar con el botón derecho (el menú estaba desactivado en
+  toda la ventana) y a veces tampoco seleccionar. Ahora:
+  · Botón «Pegar del portapapeles», y si al abrir la ventana ya tienes cabeceras copiadas, se
+    pegan solas.
+  · El botón derecho da «Copiar / Pegar» en los campos de texto y en el texto seleccionado (en
+    el resto de la ventana sigue sin salir el menú del navegador).
+  · Se puede seleccionar y copiar cualquier dato del análisis.
+- «Copiar cabeceras», «Copiar el texto» y «Copiar» la huella de un archivo usan ahora el
+  portapapeles de Windows directamente (antes a veces no copiaban nada).
+
+4.9.1 (08/12/2026) - Actualizaciones que no frenan el PC
+--------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Mientras se descargan e instalan actualizaciones, el PC iba bastante más lento. Ahora winget,
+  los instaladores y todo lo que lancen van dentro de un grupo de procesos de Windows con:
+  · prioridad de CPU «por debajo de lo normal» (también para los procesos que lancen),
+  · prioridad baja de disco y prioridad media de memoria,
+  · y los instaladores de Windows Installer (msiexec) que arrancan durante la actualización,
+    igual.
+  Si no estás usando el PC, actualiza igual de rápido; si lo estás usando, Windows te da
+  preferencia a ti.
+- Con la ventana de BlueShieldAA en segundo plano o minimizada, sus animaciones se paran y
+  pregunta menos a menudo por el progreso (gasta menos CPU y gráfica).
+- Lo que NO se puede limitar desde aquí: la velocidad de internet que usa la descarga (la gestiona
+  winget o el servicio de Windows). Si navegas mientras descarga algo grande, puede ir algo más
+  lento.
+
+4.9.0 (05/12/2026) - Correo: «¿Quién lo envía?», analizador de remitente
+------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Nuevo botón «¿Quién lo envía?» en cada correo, y «Analizar cabeceras» (arriba) para pegar las
+  de un correo de cualquier sitio. Es como el analizador de cabeceras de MXToolbox, pero dentro
+  del programa: el correo no se sube a ninguna web. Dice si es legítimo, a revisar o peligroso,
+  y por qué, en castellano:
+  · SPF, DKIM y DMARC (lo que comprobó tu servidor al recibirlo).
+  · Si responder va a otra dirección (Reply-To), si el nombre esconde otra dirección, si se
+    hace pasar por una marca (nombre «PayPal» desde otro dominio), dominios parecidos
+    (paypa1.com, rnicrosoft.com) o con letras disfrazadas (xn--).
+  · Por qué servidores ha pasado, con horas y retrasos, y el servidor de origen (IP y nombre).
+  · Si el servidor de origen está en listas negras de spam (Spamhaus, SpamCop), si el dominio
+    protege su nombre (DMARC), si existe y cuándo se dio de alta (dominios de pocos días).
+  · Enlaces que engañan (el texto dice una web y llevan a otra), enlaces a IP, acortadores, y
+    adjuntos peligrosos (.exe, .js, .lnk, .iso, .html, Office con macros…).
+  Solo se consultan datos públicos (DNS y RDAP). Si el DNS no responde, no se acusa a nadie.
+- GitHub: el código va ahora en dos partes (2-codigo y 2b-codigo) para no pasar de 100 archivos.
+
+4.8.7 (05/12/2026) - Correo: poner y quitar etiquetas; papelera
+----------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Etiquetas: en el correo abierto, cada etiqueta tiene una «×» para quitarla y hay un botón
+  «+ Etiqueta» para poner una (nueva o de las que ya usas). Con varios correos seleccionados,
+  «Etiquetar» las pone o quita en todos. Se guardan en tu correo: en Gmail son etiquetas de
+  Gmail de verdad (las verás en el móvil y en la web); en otros proveedores, etiquetas IMAP
+  (si el proveedor no las permite, te lo dice). Las pestañas de Gmail no se pueden cambiar.
+- Papelera: arriba de la lista, «Recibidos | Papelera». En la papelera puedes:
+  · Restaurar correos (vuelven a Recibidos).
+  · Borrarlos para siempre (uno, varios o todos con «Vaciar papelera»).
+  Todo lo que borra para siempre pide confirmación antes, dice cuántos correos son y avisa de
+  que no se puede deshacer.
+
+4.8.6 (05/12/2026) - Correo: no repetir bajas ya hechas; animación arreglada
+---------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Si pides la baja de un sitio que ya la tiene (hecha o esperando confirmación), ya no se
+  repite: te dice cuándo la pediste, en qué estado está y que repetirla no la acelera, con
+  «Comprobar ahora» (y «Repetirla igualmente» si de verdad quieres). Con varios sitios
+  elegidos, sigue solo con los que faltan.
+- En el detalle del sitio, si la baja ya está pedida, el botón principal es «Comprobar ahora»;
+  «Darme de baja» vuelve a salir solo si te siguen mandando publicidad.
+- Animación de bajas y borrados: el «hecho» final se quedaba en un círculo vacío cuando Windows
+  tiene las animaciones desactivadas. Ahora el check sale siempre.
+
+4.8.5 (05/12/2026) - Correo: etiquetas de los correos
+------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- La bandeja enseña las etiquetas de cada correo, en la lista y en el correo abierto, con un
+  color fijo por etiqueta, y hay un filtro «Todas las etiquetas» (con cuántos correos tiene
+  cada una).
+  · Gmail: tus etiquetas (Compras, Gestiones, «Viajes/2026»…, también con tildes) y las
+    pestañas Promociones, Social, Notificaciones y Foros. Las de sistema (Recibidos,
+    Importante, Destacados) no se repiten.
+  · Outlook, Yahoo, iCloud, GMX, servidores propios…: las etiquetas que guardan los programas
+    de correo en el servidor (palabras clave IMAP; las de Thunderbird salen con su nombre:
+    Importante, Trabajo, Personal, Pendiente, Más tarde). Ojo: las «categorías» de Outlook no
+    se guardan así y Microsoft no las da por IMAP.
+
+4.8.4 (05/12/2026) - Correo: el tipo cambia nada más darte de baja
+------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Antes el tipo («Cuenta + publicidad», «Publicidad») solo cambiaba cuando la baja estaba
+  confirmada. Ahora cambia en cuanto la baja se hace (un clic aceptado o email enviado):
+  «Cuenta + publicidad» → «Cuenta · sin publicidad» y «Publicidad» → «Dado de baja», con un
+  reloj naranja mientras está por confirmar y un check verde cuando se confirma. Si te siguen
+  mandando publicidad, vuelve a su tipo de antes.
+- Las bajas en un clic explican bien su estado: el servidor las aceptó al momento y por ley
+  tienen 2 días para aplicarlas; se confirman a los 3 días sin publicidad (o con su correo de
+  confirmación). Antes decía «hasta 10 días / una semana», que era para las bajas por email.
+- Las páginas de baja abiertas en el navegador no cambian el tipo hasta confirmarse (no se
+  sabe si terminaste la baja en su web).
+
+4.8.3 (05/12/2026) - Correo: «Te han respondido» en las peticiones de borrado
+-----------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Muchas empresas contestan a la petición de borrado pidiendo un paso más (verificar tu
+  identidad o rellenar su formulario de privacidad), y a veces contesta la empresa matriz desde
+  otro dominio (Slack → Salesforce). Ahora BlueShieldAA mira también el dominio al que enviaste
+  la petición y, si te contestan sin confirmar el borrado, el sitio pasa a «Te han respondido ·
+  piden un paso más», con el asunto de su respuesta y qué hacer. Cuando confirmen el borrado,
+  pasa a «Cuenta borrada» solo.
+
+4.8.2 (05/12/2026) - Correo: «Borrar mi cuenta», más simple y siempre fiable
+----------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- «Borrar mi cuenta» hace menos cosas, pero las que hace salen bien siempre:
+  · Sitios del directorio (más de 2.600): «Abrir la página de borrado», con dificultad y pasos.
+  · «Pedirlo por email» SOLO cuando el directorio trae la dirección oficial de borrado del
+    sitio. La dirección no se puede cambiar, y el programa se niega a enviarla a otra.
+  · Sitios que no están en el directorio: «Buscar cómo borrarla».
+  · Se mantiene la vigilancia del buzón: pasa a «Cuenta borrada» cuando el sitio lo confirma.
+- Quitado: la búsqueda automática del email de privacidad en la web de cada sitio y la petición
+  RGPD a direcciones adivinadas (podían fallar o acabar en una dirección que nadie lee).
+
+4.8.1 (05/12/2026) - Correo: el email de privacidad de cada sitio se busca solo
+-------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- En «Petición de borrado por email» ya no hay que buscar a mano a quién enviarla: BlueShieldAA
+  lee la web del sitio (portada y política de privacidad), saca las direcciones que aparecen
+  (también las escritas como «privacy [at] sitio [dot] com») y elige la de privacidad /
+  protección de datos (privacy@, privacidad@, dpo@, gdpr@…; si no hay, la de soporte). Dice en
+  qué página la ha encontrado y enseña las demás para elegir otra con un clic.
+- Descarta direcciones que no sirven (noreply@, security@, prensa@…) y las de dominios que no
+  pueden recibir correo. Si su web no deja leerse, prueba una búsqueda web sin claves y solo
+  acepta direcciones del propio sitio; si aun así no hay, te ofrece abrir su política de
+  privacidad.
+- Solo se leen páginas públicas; no se envía nada hasta que pulsas «Enviar petición».
+
+4.8.0 (05/12/2026) - Correo: «Borrar mi cuenta» en cada sitio donde estás registrado
+-------------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Nuevo botón «Borrar mi cuenta» en cada sitio de «Sitios y bajas» (y «Borrar mis cuentas» para
+  varios seleccionados, uno detrás de otro). Para cada sitio dice:
+  · Dificultad: Fácil / Media / Difícil / Imposible / Limitada, explicada.
+  · Cómo se hace (instrucciones) y el enlace DIRECTO a su página de borrado.
+  · Con qué dirección tuya estás registrado.
+  Datos del directorio libre JustDeleteMe (licencia MIT, más de 2.600 webs; va dentro del
+  programa y se actualiza solo una vez por semana desde GitHub, sin claves). Si el remitente
+  usa otro dominio (dropboxmail.com → Dropbox) se reconoce por el nombre.
+- Si el sitio solo lo hace por email, o no está en el directorio, BlueShieldAA te prepara la
+  petición de borrado por el RGPD (art. 17, obliga a responder en un mes). La revisas, la puedes
+  cambiar o copiar, y solo se envía (desde tu cuenta) cuando pulsas «Enviar petición».
+- Después mira en tu buzón si el sitio confirma el borrado («Tu cuenta ha sido eliminada»…) y lo
+  marca como «Cuenta borrada». También puedes marcarla tú con «Ya la he borrado».
+- BlueShieldAA nunca borra una cuenta por su cuenta: solo te lleva a la página o te prepara el
+  email. Avisa de que es irreversible antes de seguir.
+
+4.7.4 (05/12/2026) - Correo: estado de las bajas explicado claro
+-----------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Sitios que no te escriben desde hace meses: en vez de «ya no te escribía» / «No hacía falta»,
+  ahora dice lo que ha pasado de verdad: «aceptada · no te escribe desde 04/11/2025», y en el
+  detalle: «Sí, en lo que se puede saber: duolingo.com aceptó la baja al momento. No se puede
+  comprobar con correos nuevos porque no te escribe desde…; si vuelve a mandarte publicidad,
+  aquí saldrá en rojo».
+
+4.7.3 (05/12/2026) - Correo: las bajas se comprueban de verdad en tu buzón
+--------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Después de darte de baja, BlueShieldAA mira en tu buzón (en el servidor) qué ha llegado de ese
+  sitio desde entonces:
+  · Si el remitente te manda su correo de confirmación («Te has dado de baja», «You've been
+    unsubscribed»…), la baja pasa a «Baja confirmada · confirmada por el remitente». Se espera
+    unos segundos al terminar las bajas para pillarlo en el momento.
+  · Si te sigue mandando publicidad más de 2 días después, sale en rojo «siguen escribiendo».
+  · Si no llega publicidad nueva en 3 días (baja en un clic) o 7 (email / web), y se ha mirado el
+    buzón pasado ese plazo, pasa a «confirmada: sin publicidad nueva». Antes se daba por buena
+    solo por el paso del tiempo, sin mirar.
+- Las bajas pendientes se comprueban solas al abrir «Sitios y bajas» (como mucho cada 15 min), y
+  cada sitio tiene el botón «Comprobar ahora».
+- Cuando la baja está confirmada, el TIPO cambia: «Cuenta + publicidad» → «Cuenta · sin
+  publicidad», y «Publicidad» → «Dado de baja». Así dejan de contar en «Te mandan publicidad».
+
+4.7.2 (05/12/2026) - Correo: animación en bajas y borrados; bajas de Microsoft
+------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Animación en la ventana de bajas y de borrado, como la de las actualizaciones: los correos
+  salen de tu buzón hacia un escudo que los corta (bajas) o hacia la papelera (borrar). Al
+  terminar se dibuja un «hecho». Respeta «reducir movimiento» de Windows.
+- Bajas que fallaban con HTTP 412 / 403 (Microsoft y otros con cortafuegos): se reintentan como
+  lo haría un navegador y, si aun así no, se abre su página de baja para hacerla a mano. Solo se
+  dan por perdidas si el enlace ya no existe (404 / 410).
+
+4.7.1 (05/12/2026) - Correo: «Hecha» y «Email enviado» ya no se confunden
+-------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- La ventana de bajas decía «Hecha» también cuando la baja se pedía por email, y la lista de
+  sitios ponía «Email de baja enviado · pendiente». Ahora las dos dicen lo mismo:
+  · Hecha: el remitente aceptó la baja al momento (baja en un clic).
+  · Email enviado: se le ha pedido por correo y la tiene que procesar él (suele tardar hasta 10
+    días). La ventana lo explica, y BlueShieldAA lo comprueba solo: si en una semana no llega
+    más publicidad, pasa a «confirmada».
+- Sitios que no te escriben desde hace más de 6 meses: tras la baja salen como «ya no te
+  escribía» (no hay nada que esperar), en vez de «pendiente» para siempre.
+- «Confirm your new account» / «Confirma tu nueva cuenta» se reconocen como avisos de cuenta,
+  no como publicidad.
+
+4.7.0 (04/12/2026) - Correo: ventana de bajas siempre con «Cerrar» y reintentos
+-------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Al terminar una baja sin páginas que confirmar, la ventana se quedaba sin botón «Cerrar».
+  Ahora siempre aparece, pase lo que pase.
+- Si el servidor del remitente falla un momento (HTTP 502, 503…, como Duolingo), la baja se
+  reintenta sola; si sigue fallando, se abre su página de baja para hacerla a mano. Solo se da
+  por perdida si el remitente la rechaza de verdad (4xx).
+- El motivo de cada sitio se ve entero en la ventana (antes se cortaba).
+
+4.6.9 (04/12/2026) - Correo: nunca usar enlaces que quitan tu correo de una cuenta
+----------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Algunos avisos de cuenta (por ejemplo Instagram, «¿Suprimir correo electrónico?») ponen como
+  enlace de «baja» uno que QUITA tu correo de la cuenta. Eso no es darse de baja de la
+  publicidad y podría dejarte sin poder recuperar la cuenta. Ahora esos enlaces («revoke»,
+  «wrong_email», «not me», «deactivate», «delete account»…) se descartan al leer el correo y,
+  si venían de un escaneo anterior, no se usan ni se abren nunca.
+
+4.6.8 (04/12/2026) - Correo: no abrir páginas de baja que ya no existen
+------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Antes de abrir una página de baja se comprueba que su servidor existe. Si ya no está en
+  internet (p. ej. «No se puede acceder a este sitio web / DNS_PROBE»), no se abre: el sitio
+  sale como «no se ha podido» y se explica que puedes borrar sus correos o marcarlos como spam.
+
+4.6.7 (04/12/2026) - Las páginas de baja se abren en el navegador (no en «Documentos»)
+-------------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Al abrir una página de baja se abría el Explorador en «Documentos»: las direcciones de baja
+  son largas y llevan comas y símbolos que el Explorador malinterpreta. Ahora se abren con un
+  acceso directo a internet, que siempre lanza tu navegador predeterminado (como usuario
+  normal, sin permisos de administrador). Esos accesos se borran solos al minuto.
+- Esto arregla también cualquier otro enlace web que abra el programa (avisos de seguridad,
+  webs oficiales del actualizador…).
+
+4.6.6 (04/12/2026) - Correo: bajas que nunca se quedan colgadas
+----------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Cada paso de una baja tiene ahora un tope de tiempo: buscar los enlaces recientes, como mucho
+  12 s por cuenta; cada sitio, como mucho 45 s (si su servidor no responde, se pasa al siguiente
+  y lo verás como «no responde»). El envío de correos de baja (SMTP) ya no puede quedarse
+  esperando para siempre.
+- La ventana enseña qué hace en cada momento («Pidiendo la baja a X…») y un contador de segundos,
+  para que se vea que sigue trabajando.
+- Si algo falla por dentro, la tarea termina y lo dice, en vez de quedarse esperando.
+- El registro apunta cada paso de las bajas (para saber dónde tarda).
+
+4.6.5 (04/12/2026) - Correo: eliminar correos en tiempo real y sin esperas
+---------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- «Eliminar sus correos» se quedaba en «0 de 1 sitio»: el aviso de progreso de cada sitio no
+  estaba conectado (fallo de la 4.6.2) y, en Gmail, la búsqueda recorría «Todos» los correos,
+  que puede tardar minutos. Ahora:
+  · En Gmail se busca con su propio buscador (X-GM-RAW), que responde al momento.
+  · La ventana dice en cada momento qué hace: «Conectando con…», «Buscando los correos de X
+    en Recibidos…», «Moviendo N correos a la papelera…», y el resultado de cada sitio.
+  · Los números de la lista bajan al momento al borrar (sin escanear de nuevo).
+- La ventana de bajas y borrados nunca se queda parada: si una consulta falla o tarda, vuelve a
+  preguntar; y tiene el botón «Seguir en segundo plano» (te avisa al terminar).
+
+4.6.4 (04/12/2026) - Correo: la búsqueda de enlaces de baja nunca se queda colgada
+-----------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- En la 4.6.3 el tope de tiempo no siempre funcionaba: al cortar la conexión se mandaba antes
+  un «cerrar sesión» al servidor y se esperaba su respuesta (hasta 2 minutos), y si todavía se
+  estaba conectando no había nada que cortar. Ahora, a los 20 s se corta la conexión en seco,
+  se abandona la búsqueda y se sigue con los enlaces del escaneo. Probado con un servidor que
+  acepta la conexión y no contesta nunca: la baja sigue en menos de 1 s tras el tope.
+- Gmail se reconoce también por su servidor (imap.gmail.com) para usar siempre su buscador.
+- El registro apunta cuánto tarda en conectar cada cuenta, para saber dónde está la lentitud.
+
+4.6.3 (04/12/2026) - Correo: las bajas ya no se quedan en «Buscando los enlaces…»
+-----------------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Buscar los enlaces de baja más recientes podía tardar muchísimo en buzones grandes (la
+  búsqueda de IMAP recorría «Todos» los correos de Gmail). Ahora:
+  · En Gmail se usa su propio buscador (X-GM-RAW «from:sitio newer_than:180d»), que responde
+    al momento; en el resto, solo los correos de los últimos 6 meses de ese remitente.
+  · Tope de 25 s por cuenta: si el servidor tarda, se sigue con los enlaces del escaneo y se
+    apunta en el registro. La ventana dice en qué cuenta está buscando.
+- La lista de correos se ordena con un método rápido (antes, con 100.000 correos, ordenar podía
+  tardar minutos y dejar colgados el escaneo y la bandeja).
+
+4.6.2 (04/12/2026) - Correo: bajas y borrados en tiempo real
+--------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Las bajas y los borrados de muchos sitios se hacen en segundo plano y la ventana enseña el
+  resultado de cada sitio en el momento: «Hecha», «Confirmar en su web», «No se pudo» (con el
+  motivo) o «A la papelera: N correos». La lista de sitios y la bandeja se actualizan a la vez.
+- Al borrar, los números de la lista bajan al instante (antes había que escanear desde cero).
+- Cada baja dice lo que de verdad ha pasado:
+    · Baja hecha (un clic, la más fiable) · Email de baja enviado · Página de baja abierta.
+  Y si ha funcionado, según los correos que siguen llegando:
+    · Confirmada: una semana sin publicidad de ese sitio.
+    · Siguen escribiendo: te ha mandado publicidad después de la baja (no ha funcionado).
+    · Pendiente: aún es pronto para saberlo.
+- Al abrir «Sitios y bajas», si el último escaneo tiene más de 6 horas se miran solos los
+  correos nuevos, para que la comprobación esté al día.
+- Enlaces de baja que el navegador no puede abrir (401/405): se prueba antes la baja automática.
+
+4.6.1 (04/12/2026) - Correo: bajas sin páginas de error
+---------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Al darse de baja se abrían a menudo páginas de error como «401. Se trata de un error» de
+notifications.google.com. Había dos causas:
+- Enlaces caducados: muchos remitentes (Google, Amazon, LinkedIn…) firman cada enlace de baja
+  y lo invalidan con el tiempo, y se usaba el que se guardó en el escaneo. Ahora, justo antes
+  de darse de baja, se leen del servidor los correos más recientes de cada sitio y se usa su
+  enlace vigente.
+- Enlaces de «un clic»: solo funcionan de forma automática (petición POST); abiertos en el
+  navegador siempre dan error. Si el remitente rechaza la baja automática, ya no se abren.
+Además, antes de abrir cualquier página de baja se comprueba que sigue viva; si no lo está
+(401, 404, 405, 410), no se abre y se explica en el resumen. Se reintentará con el próximo
+correo que envíe ese sitio.
+Bajas por email que volvían rebotadas a tu bandeja:
+- Si el dominio de la dirección de baja ya no existe o no acepta correo (p. ej.
+  leave.em.riotgames.com), no se envía el email y se explica en el resumen.
+- Si la dirección es de rebotes o de «no contestar» (bounce-…, noreply…, como
+  bounce-…@mail.epicgames.com) y el sitio tiene página de baja, se usa la página.
+
+4.6.0 (04/12/2026) - Correo
+-----------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Nueva sección «Correo» en el menú, con tres pantallas:
+- Bandeja: los correos de todas tus cuentas juntos (Gmail, Outlook/Hotmail y cualquier correo
+  con IMAP: Yahoo, iCloud, GMX, el de tu dominio…). Leer, responder, redactar, marcar como
+  leído o no leído y mandar a la papelera, uno a uno o varios a la vez. Los correos se
+  muestran sin cargar imágenes ni ejecutar nada, para que el remitente no sepa cuándo los
+  abres (botón «Mostrar imágenes» si lo quieres).
+- Sitios y bajas: revisa quién te ha escrito (en todas las cuentas, también archivados y spam)
+  y agrupa por sitio: dónde tienes cuenta (bienvenidas, códigos, inicios de sesión, pedidos,
+  facturas), quién te manda publicidad y cómo darte de baja. Darse de baja de uno o de
+  muchos a la vez, eligiendo:
+    · Solo publicidad (recomendado): se quitan boletines y ofertas y se CONSERVAN los avisos
+      de la cuenta (seguridad, contraseñas, códigos, pedidos y facturas).
+    · Todo: también los avisos que permitan darse de baja.
+  La baja usa el estándar List-Unsubscribe: en un clic (automática), por email desde tu
+  cuenta o abriendo la página de baja. También: eliminar los correos de un sitio (solo la
+  publicidad o todo), abrir su web, buscar cómo borrar la cuenta, comprobar filtraciones,
+  ocultar y exportar a CSV. El escaneo es incremental: la segunda vez solo mira lo nuevo.
+- Cuentas de correo: Gmail con contraseña de aplicación; Outlook/Hotmail con el inicio de
+  sesión oficial de Microsoft (OAuth: Microsoft ya no admite contraseñas por IMAP; necesita
+  registrar gratis un «ID de aplicación», con los pasos explicados en la pantalla); otros
+  proveedores con servidores que se rellenan solos.
+- Seguridad: las contraseñas y los permisos se guardan cifrados (AES-256-GCM) con una
+  contraseña maestra (PBKDF2, 600.000 iteraciones) en la carpeta de datos, también en la
+  versión portable. Nada pasa por servidores intermedios: el programa habla directamente con
+  tus servidores de correo y, al pedir una baja, con el remitente.
+
+4.5.2 (04/12/2026) - Actualizaciones mucho más rápidas
+--------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Lo que tardaba no era la descarga, sino todo lo de alrededor:
+- winget y los instaladores se ejecutaban con prioridad «por debajo de lo normal» (y los
+  instaladores la heredan): con algo de carga en el equipo, instalar tardaba muchísimo más.
+  Ahora las actualizaciones que pides van con prioridad normal (los análisis en segundo plano
+  siguen en baja, para no molestar).
+- Punto de restauración: ya no se crea uno en cada tanda si hay otro de las últimas 12 horas
+  (crearlo tarda de 10 s a varios minutos).
+- winget ya no consulta la Microsoft Store para programas que no son de la Store
+  (--source winget), que era la parte más lenta de cada actualización.
+- La versión instalada se comprueba leyendo el registro (milisegundos) en vez de lanzar otra
+  vez winget; solo si no cuadra se le pregunta a winget.
+- La lista de programas para identificar carpetas se reutiliza y ya no lee las apps de la Tienda
+  en cada actualización.
+- Si hay otra instalación en marcha, se reintenta a los 20 s en vez de a los 60 s.
+
 4.5.1 (01/12/2026) - Amenazas en vivo, mejorado
 ------------------------------------------------
 NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.

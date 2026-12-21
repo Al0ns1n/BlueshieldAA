@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -500,11 +501,21 @@ func BuildChanges(now []PersistEntry, base map[string]bool) []*Item {
 	if base == nil {
 		return nil
 	}
+	// fotos anteriores a 5.2.5 guardaban los servicios por usuario con su sufijo de sesión
+	norm := map[string]bool{}
+	for k := range base {
+		if f := strings.SplitN(k, "|", 3); len(f) == 3 && f[0] == "service" {
+			norm["service|"+stripUserSvcSuffix(f[1])+"|"+f[2]] = true
+		}
+	}
 	var l []*Item
 	for _, p := range now {
 		k := persistKey(p)
-		if base[k] {
+		if base[k] || norm[k] {
 			continue
+		}
+		if p.Kind == "service" && norm["service|"+stripUserSvcSuffix(strings.ToLower(p.Name))+"|"+strings.ToLower(p.Cmd)] {
+			continue // la misma copia por usuario con otro sufijo
 		}
 		it := &Item{ID: "chg:" + k, Category: "Cambios", Name: persistKind[p.Kind] + ": " + p.Name, Status: "Revisar", Action: "acceptchange", Arg: k, Current: "Nuevo",
 			Detail: "Ha aparecido desde el análisis anterior. Si lo has instalado tú o es de un programa conocido, pulsa Aceptar.\n\n" + p.Cmd}
@@ -521,3 +532,34 @@ func BuildChanges(now []PersistEntry, base map[string]bool) []*Item {
 	}
 	return l
 }
+
+// msTaskOdd: una tarea dentro de la carpeta «Microsoft» del Programador de tareas que no lanza
+// nada de Windows ni de Archivos de programa (o lo lanza con órdenes ocultas).
+func msTaskOdd(cmd string) bool {
+	l := strings.ToLower(strings.TrimSpace(cmd))
+	if l == "" || hasAnyR(l, "persistencia_sospechosa") {
+		return l != ""
+	}
+	for _, a := range strings.Split(l, " ; ") {
+		exe := strings.Trim(strings.TrimSpace(a), `"`)
+		if exe == "" || !strings.Contains(exe, `\`) {
+			continue // «%windir%\system32\…» ya expandido, o solo un nombre (se busca en System32)
+		}
+		ok := false
+		for _, pre := range []string{`%windir%`, `%systemroot%`, `c:\windows\`, `%programfiles%`, `%programfiles(x86)%`, `c:\program files\`, `c:\program files (x86)\`, `%systemdrive%\windows\`, `%localappdata%\microsoft\`, `c:\programdata\microsoft\`, `%programdata%\microsoft\`} {
+			if strings.HasPrefix(exe, pre) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return true
+		}
+	}
+	return false
+}
+
+var reUserSvcSuffix = regexp.MustCompile(`_[0-9a-fA-F]{4,8}$`)
+
+// stripUserSvcSuffix: «cbdhsvc_7c1e7» → «cbdhsvc» (Windows cambia el sufijo en cada sesión).
+func stripUserSvcSuffix(n string) string { return reUserSvcSuffix.ReplaceAllString(n, "") }

@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -49,6 +50,56 @@ type SBReport struct {
 	NewInDocs     []string `json:"newInDocs"`
 	Defender      []string `json:"defender"`
 	Shots         int      `json:"shots"`
+	Conns         []SBConn `json:"conns"`
+	DNS           []SBDNS  `json:"dns"`
+	Events        []SBEvt  `json:"events"`
+	SvcChanged    []SBSvc  `json:"svcChanged"`
+}
+
+// SBConn: una conexión de red que intentó un proceso (el entorno no tiene red: no sale).
+type SBConn struct {
+	Src    string  `json:"src"` // registro (cortafuegos de Windows) | tabla (vista en directo)
+	Proto  string  `json:"proto"`
+	PID    int     `json:"pid"`
+	App    string  `json:"app,omitempty"`
+	Proc   string  `json:"proc"`
+	Remote string  `json:"remote"`
+	RPort  int     `json:"rport"`
+	LPort  int     `json:"lport"`
+	Dir    string  `json:"dir,omitempty"`
+	State  string  `json:"state"`
+	T      float64 `json:"t"`
+	Mine   bool    `json:"mine"`
+	Flag   string  `json:"flag,omitempty"`
+}
+
+// SBDNS: un nombre de servidor que alguien buscó (adónde quería conectarse).
+type SBDNS struct {
+	Name   string  `json:"name"`
+	PID    int     `json:"pid"`
+	Proc   string  `json:"proc"`
+	T      float64 `json:"t"`
+	Status string  `json:"status,omitempty"`
+	Result string  `json:"result,omitempty"`
+	Mine   bool    `json:"mine"`
+	Flag   string  `json:"flag,omitempty"`
+}
+
+// SBEvt: algo apuntado en los registros de Windows durante la prueba.
+type SBEvt struct {
+	T    float64 `json:"t"`
+	Log  string  `json:"log"`
+	ID   int     `json:"id"`
+	Msg  string  `json:"msg"`
+	PID  int     `json:"pid,omitempty"`
+	Flag string  `json:"flag,omitempty"`
+}
+
+type SBSvc struct {
+	Name    string `json:"name"`
+	Display string `json:"display"`
+	Before  string `json:"before"`
+	After   string `json:"after"`
 }
 
 // SBResult: lo que ve la interfaz.
@@ -61,6 +112,10 @@ type SBResult struct {
 	Persist  []string  `json:"persist"`
 	Decoys   string    `json:"decoys"`
 	Viewer   string    `json:"viewer"`
+	Conns    []SBConn  `json:"conns"`
+	DNS      []SBDNS   `json:"dns"`
+	Events   []SBEvt   `json:"events"`
+	Services []SBSvc   `json:"services"`
 }
 
 func ParseSBReport(b []byte) (SBReport, error) {
@@ -130,6 +185,22 @@ func BuildDynamic(rep SBReport, kind string) SBResult {
 		}
 		return false
 	}
+	// procesos que vienen del archivo: él mismo y todo lo que lanza (hijos, nietos…)
+	tree := map[int]bool{}
+	for _, p := range rep.Procs {
+		if strings.EqualFold(p.Name, rep.Name) || isExpected(p.Name) {
+			tree[p.PID] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, p := range rep.Procs {
+			if !tree[p.PID] && tree[p.PPID] && p.PPID != p.PID {
+				tree[p.PID] = true
+				changed = true
+			}
+		}
+	}
 	viewerSeen := ""
 	susp, bad := 0, 0
 	var cmdText []string
@@ -152,6 +223,8 @@ func BuildDynamic(rep SBReport, kind string) SBResult {
 			bad++
 		case inList(name, "sandbox_ruido"):
 			p.Flag = "ruido"
+		case !tree[p.PID]:
+			p.Flag = "ruido" // lo lanza Windows por su cuenta, no el archivo
 		default:
 			if ext == ".exe" || ext == ".msi" || ext == ".lnk" || ext == ".scr" {
 				p.Flag = "esperado" // un instalador lanza sus propios procesos
@@ -237,6 +310,9 @@ func BuildDynamic(rep SBReport, kind string) SBResult {
 	for _, d := range rep.Defender {
 		add("danger", 70, "Microsoft Defender lo ha detenido en el entorno aislado", d)
 	}
+
+	// --- red, servicios y registros de Windows ---
+	sbNetwork(&rep, &res, add)
 
 	// --- árbol de procesos (ordenado por padre) ---
 	children := map[int][]*SBProc{}
@@ -341,4 +417,171 @@ func CombineVerdict(r *FAResult, d SBResult) {
 		}
 	}
 	r.finish()
+}
+
+// dominios que el propio Windows consulta en cualquier entorno recién arrancado
+var sbWinDomains = []string{"microsoft.com", "windows.com", "windowsupdate.com", "msftncsi.com", "msftconnecttest.com", "live.com",
+	"bing.com", "msn.com", "office.com", "office.net", "azureedge.net", "azure.com", "akamaiedge.net", "akamai.net", "skype.com",
+	"xboxlive.com", "digicert.com", "msedge.net", "trafficmanager.net", "windows.net", "microsoftonline.com", "msocsp.com", "localhost"}
+
+// servicios que usa mucho el malware para mandar datos o recibir órdenes
+var sbBadDomains = []string{"pastebin.com", "paste.ee", "hastebin", "ghostbin", "discord.com/api/webhooks", "discordapp.com", "cdn.discordapp.com",
+	"api.telegram.org", "t.me", "ngrok", "duckdns.org", "no-ip", "ddns.net", "hopto.org", "serveo.net", "portmap.io", "transfer.sh",
+	"anonfiles", "gofile.io", "mega.nz", "raw.githubusercontent.com", "iplogger", "grabify", "ipify.org", "ip-api.com", "ipinfo.io",
+	"checkip.", "icanhazip", ".onion", ".tk", ".top", ".xyz", ".ru", ".su"}
+
+func domainIn(name string, list []string) bool {
+	n := strings.ToLower(strings.TrimSuffix(name, "."))
+	for _, d := range list {
+		if strings.HasPrefix(d, ".") {
+			if strings.HasSuffix(n, d) {
+				return true
+			}
+		} else if n == d || strings.HasSuffix(n, "."+d) || strings.Contains(n, d) && strings.ContainsAny(d, "/") {
+			return true
+		}
+	}
+	return false
+}
+
+func publicIP(s string) bool {
+	ip := net.ParseIP(s)
+	return ip != nil && !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast()
+}
+
+func sbNetwork(rep *SBReport, res *SBResult, add func(level string, pts int, title, detail string)) {
+	// procesos del archivo: los que no son ruido de Windows
+	mine := map[int]bool{}
+	for _, p := range rep.Procs {
+		if p.Flag != "ruido" {
+			mine[p.PID] = true
+		}
+	}
+	// --- DNS: adónde quería conectarse ---
+	seen := map[string]bool{}
+	var doms, bad []string
+	for _, q := range rep.DNS {
+		q.Name = strings.TrimSuffix(strings.TrimSpace(q.Name), ".")
+		if q.Name == "" {
+			continue
+		}
+		q.Mine = mine[q.PID]
+		switch {
+		case domainIn(q.Name, sbBadDomains):
+			q.Flag = "peligroso"
+		case domainIn(q.Name, sbWinDomains):
+			q.Flag = "windows"
+		}
+		k := strings.ToLower(q.Name) + "|" + strings.ToLower(q.Proc)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		res.DNS = append(res.DNS, q)
+		if q.Mine && q.Flag != "windows" {
+			doms = append(doms, q.Name)
+			if q.Flag == "peligroso" {
+				bad = append(bad, q.Name)
+			}
+		}
+	}
+	if len(bad) > 0 {
+		add("danger", 45, "Busca servidores típicos del malware", "Ha intentado conectarse a "+strings.Join(sbFirst(bad, 5), ", ")+": servicios que el malware usa para mandar tus datos o recibir órdenes.")
+	} else if len(doms) > 0 {
+		add("info", 5, "Intenta conectarse a Internet", fmt.Sprintf("Ha buscado %d servidor(es): %s. El entorno no tiene red, así que no ha llegado a conectarse.", len(doms), strings.Join(sbFirst(doms, 6), ", ")))
+	}
+	// --- conexiones ---
+	cs := map[string]bool{}
+	direct, listen := 0, 0
+	for _, c := range rep.Conns {
+		c.Mine = mine[c.PID]
+		if c.Proc == "" && c.App != "" {
+			c.Proc = filepath.Base(c.App)
+		}
+		k := c.Proto + "|" + strings.ToLower(c.Proc) + "|" + c.Remote + "|" + fmt.Sprint(c.RPort) + "|" + fmt.Sprint(c.LPort*ternary(c.Remote == "" || c.State == "Listen" || c.State == "Abierto", 1, 0))
+		if cs[k] {
+			continue
+		}
+		cs[k] = true
+		switch {
+		case c.State == "Listen" || (c.Proto == "UDP" && c.Remote == ""):
+			if c.Mine {
+				c.Flag = "escucha"
+				listen++
+			}
+		case publicIP(c.Remote) && c.Mine:
+			c.Flag = "ip"
+			direct++
+		}
+		res.Conns = append(res.Conns, c)
+	}
+	sort.SliceStable(res.Conns, func(a, b int) bool { return res.Conns[a].T < res.Conns[b].T })
+	if direct > 0 {
+		add("warn", 25, "Se conecta directamente a direcciones IP", fmt.Sprintf("Ha intentado %d conexión(es) a IP públicas sin buscar un nombre antes: es típico de malware que habla con su servidor.", direct))
+	}
+	if listen > 0 {
+		add("warn", 25, "Abre puertos para recibir conexiones", fmt.Sprintf("Ha abierto %d puerto(s) en el equipo para que otros se conecten a él (puerta trasera o programa de control remoto).", listen))
+	}
+	// --- servicios ---
+	security := map[string]bool{"windefend": true, "wscsvc": true, "mpssvc": true, "wuauserv": true, "sense": true, "wdnissvc": true, "securityhealthservice": true, "eventlog": true, "vss": false}
+	for _, v := range rep.SvcChanged {
+		res.Services = append(res.Services, v)
+		if security[strings.ToLower(v.Name)] && strings.EqualFold(v.Before, "Running") && !strings.EqualFold(v.After, "Running") {
+			add("danger", 55, "Detiene la protección de Windows", "Ha parado el servicio «"+v.Display+"» ("+v.Name+").")
+		}
+	}
+	// --- registros de Windows ---
+	for _, e := range rep.Events {
+		if strings.Contains(e.Msg, "WDAGUtilityAccount") {
+			continue // es Windows Sandbox preparando su propio usuario
+		}
+		if e.ID == 4104 && !mine[e.PID] {
+			continue // PowerShell que no viene del archivo (p. ej. el propio observador)
+		}
+		switch {
+		case e.ID == 1102 || e.ID == 104:
+			e.Flag = "peligroso"
+			add("danger", 50, "Borra los registros de Windows", "Ha vaciado un registro de eventos para no dejar rastro.")
+		case e.ID == 4720:
+			e.Flag = "peligroso"
+			add("danger", 45, "Crea un usuario nuevo en Windows", sbFirstLine(e.Msg))
+		case e.ID == 4732:
+			e.Flag = "sospechoso"
+			add("warn", 25, "Añade un usuario a un grupo", sbFirstLine(e.Msg))
+		case e.ID == 1116 || e.ID == 1117:
+			e.Flag = "peligroso"
+		case e.ID == 4104:
+			e.Flag = "sospechoso"
+		}
+		res.Events = append(res.Events, e)
+	}
+	sort.SliceStable(res.Events, func(a, b int) bool { return res.Events[a].T < res.Events[b].T })
+	ps := 0
+	for _, e := range res.Events {
+		if e.ID == 4104 {
+			ps++
+		}
+	}
+	if ps > 0 {
+		add("warn", 20, "Ejecuta órdenes de PowerShell", fmt.Sprintf("Windows ha registrado %d bloque(s) de PowerShell ejecutados durante la prueba (mira «Registros de Windows»).", ps))
+	}
+	if res.Conns == nil {
+		res.Conns = []SBConn{}
+	}
+	if res.DNS == nil {
+		res.DNS = []SBDNS{}
+	}
+	if res.Events == nil {
+		res.Events = []SBEvt{}
+	}
+	if res.Services == nil {
+		res.Services = []SBSvc{}
+	}
+}
+
+func sbFirst(l []string, n int) []string {
+	if len(l) > n {
+		return append(append([]string{}, l[:n]...), fmt.Sprintf("y %d más", len(l)-n))
+	}
+	return l
 }

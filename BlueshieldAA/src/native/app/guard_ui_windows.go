@@ -23,6 +23,7 @@ func (a *App) bindGuard(b func(string, any)) {
 	}
 
 	b("caDecoyStatus", func() map[string]any { return guardStatus(g, a.portable) })
+	b("caContainment", func() map[string]any { return map[string]any{"containment": g.cont()} })
 
 	b("caDecoyEnable", func(on bool) string {
 		if a.portable {

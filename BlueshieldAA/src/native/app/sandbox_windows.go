@@ -9,6 +9,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"html"
 	"io"
@@ -139,11 +140,17 @@ func SandboxRun(a *App, path string, secs int) string {
 	}
 	cleanOldJobs(a.St)
 	dir := a.St.Path("sandbox", id)
-	in, out := filepath.Join(dir, "in"), filepath.Join(dir, "out")
+	// nombres propios: en Windows 10 las carpetas compartidas aparecen en el Escritorio del
+	// entorno aislado con este nombre (allí no existe «SandboxFolder»)
+	in, out := filepath.Join(dir, "bs-in"), filepath.Join(dir, "bs-out")
 	if err := os.MkdirAll(in, 0o755); err != nil {
 		return fail(err.Error())
 	}
 	_ = os.MkdirAll(out, 0o755)
+	// la carpeta de datos solo la pueden cambiar los administradores; Windows Sandbox la
+	// comparte con permisos de usuario normal: sin esto no podía escribir el resultado y se
+	// quedaba «sin hacer nada»
+	sandboxACL(dir)
 	if err := copyFile(path, filepath.Join(in, "muestra.bin")); err != nil {
 		return fail("No se puede leer el archivo: " + err.Error())
 	}
@@ -165,11 +172,11 @@ func SandboxRun(a *App, path string, secs int) string {
   <ProtectedClient>Enable</ProtectedClient>
   <MemoryInMB>4096</MemoryInMB>
   <MappedFolders>
-    <MappedFolder><HostFolder>` + html.EscapeString(in) + `</HostFolder><SandboxFolder>C:\bs\in</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
-    <MappedFolder><HostFolder>` + html.EscapeString(out) + `</HostFolder><SandboxFolder>C:\bs\out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>` + html.EscapeString(in) + `</HostFolder><SandboxFolder>C:\bs\bs-in</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>` + html.EscapeString(out) + `</HostFolder><SandboxFolder>C:\bs\bs-out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>C:\bs\in\sandbox-arranque.cmd</Command>
+    <Command>cmd.exe /c "if exist C:\bs\bs-in\sandbox-arranque.cmd (call C:\bs\bs-in\sandbox-arranque.cmd) else (call C:\Users\WDAGUtilityAccount\Desktop\bs-in\sandbox-arranque.cmd)"</Command>
   </LogonCommand>
 </Configuration>`
 	wsbPath := filepath.Join(dir, "analisis.wsb")
@@ -196,10 +203,11 @@ func (a *App) watchSandbox(j *sbJob) {
 			sbCurrent = ""
 		}
 		sbMu.Unlock()
-		_ = os.Remove(filepath.Join(j.Dir, "in", "muestra.bin"))
+		_ = os.Remove(filepath.Join(j.Dir, "bs-in", "muestra.bin"))
 	}()
-	out := filepath.Join(j.Dir, "out")
+	out := filepath.Join(j.Dir, "bs-out")
 	deadline := time.Now().Add(time.Duration(j.Secs+240) * time.Second)
+	firstSign := time.Now().Add(180 * time.Second) // si en 3 min el entorno no ha dado señales
 	lastStep := ""
 	for {
 		time.Sleep(time.Second)
@@ -247,6 +255,16 @@ func (a *App) watchSandbox(j *sbJob) {
 			}
 			sbMu.Unlock()
 			a.waitSandboxClosed(j, 20*time.Second)
+			return
+		}
+		if lastStep == "" && time.Now().After(firstSign) {
+			sbMu.Lock()
+			j.State = "error"
+			j.Err = "Windows Sandbox se ha abierto, pero el análisis no ha llegado a empezar dentro (no ha dado ninguna señal en 3 minutos). " +
+				"Suele pasar si Windows Sandbox está recién activado y falta reiniciar, o si la directiva de la empresa bloquea los comandos de inicio del entorno aislado. Reinicia el equipo y vuelve a probar."
+			sbMu.Unlock()
+			a.E.Log("warn", "Entorno aislado: no ha dado señales en 3 minutos; se cierra.")
+			a.closeSandbox()
 			return
 		}
 		if stop || time.Now().After(deadline) {
@@ -297,7 +315,7 @@ func SandboxPoll(id string) SBPoll {
 	if j == nil {
 		return SBPoll{State: "error", Err: "Ese análisis ya no existe."}
 	}
-	shots, _ := filepath.Glob(filepath.Join(j.Dir, "out", "captura_*.jpg"))
+	shots, _ := filepath.Glob(filepath.Join(j.Dir, "bs-out", "captura_*.jpg"))
 	sort.Strings(shots)
 	names := []string{}
 	for _, s := range shots {
@@ -316,7 +334,7 @@ func SandboxShot(id, name string) string {
 	if j == nil || filepath.Base(name) != name || !strings.HasPrefix(name, "captura_") || !strings.HasSuffix(name, ".jpg") {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(j.Dir, "out", name))
+	b, err := os.ReadFile(filepath.Join(j.Dir, "bs-out", name))
 	if err != nil {
 		return ""
 	}
@@ -371,3 +389,64 @@ func copyFile(src, dst string) error {
 }
 
 var _ = fmt.Sprint
+
+// sandboxACL: la carpeta del análisis la pueden escribir los usuarios del equipo (solo esa
+// carpeta; el resto de datos del programa sigue protegido).
+func sandboxACL(dir string) {
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)(A;OICI;0x1301bf;;;IU)")
+	if err != nil {
+		return
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return
+	}
+	_ = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+}
+
+// SandboxReport guarda el informe completo en Documentos\BlueShieldAA\Informes y lo abre.
+// Devuelve la ruta, o "ERROR:motivo".
+func SandboxReport(a *App, id string) string {
+	sbMu.Lock()
+	j := sbJobs[id]
+	sbMu.Unlock()
+	if j == nil || j.Result == nil {
+		return "ERROR:Ese análisis ya no está disponible."
+	}
+	docs, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0)
+	if err != nil {
+		return "ERROR:" + err.Error()
+	}
+	dir := filepath.Join(docs, "BlueShieldAA", "Informes")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "ERROR:" + err.Error()
+	}
+	shots, _ := filepath.Glob(filepath.Join(j.Dir, "bs-out", "captura_*.jpg"))
+	sort.Strings(shots)
+	var uris []string
+	for _, s := range shots {
+		if u := SandboxShot(id, filepath.Base(s)); u != "" {
+			uris = append(uris, u)
+		}
+	}
+	sha := ""
+	if j.Final != nil {
+		sha = j.Final.SHA256
+	} else if a.lastFA != nil && strings.EqualFold(a.lastFA.Path, j.Path) {
+		sha = a.lastFA.SHA256
+	}
+	name := filepath.Base(j.Path)
+	safe := strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`<>:"/\|?*,`, r) || r < 32 {
+			return '_'
+		}
+		return r
+	}, name)
+	out := filepath.Join(dir, "Entorno aislado - "+safe+" - "+j.Started.Format("2006-01-02 15.04")+".html")
+	if err := os.WriteFile(out, []byte(SandboxReportHTML(name, sha, j.Started, *j.Result, j.Final, uris)), 0o644); err != nil {
+		return "ERROR:" + err.Error()
+	}
+	a.E.Log("ok", "Informe del entorno aislado guardado: %s", out)
+	openURLAsUser(out)
+	return out
+}

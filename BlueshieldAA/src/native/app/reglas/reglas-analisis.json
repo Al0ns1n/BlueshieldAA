@@ -1,6 +1,6 @@
 {
  "_info": "Reglas del motor de análisis de BlueShieldAA: combinaciones de comportamiento que se buscan en el código que se ejecuta. Son textos de búsqueda, no código. Se cargan al abrir el programa.",
- "version": "4.1.0",
+ "version": "5.2.1",
  "reglas": {
   "pe_inyeccion_api": [
    "virtualallocex",
@@ -274,7 +274,20 @@
    "-encodedcommand",
    "mshta",
    "rundll32 javascript",
-   "\\downloads\\"
+   "\\downloads\\",
+   "\\windows\\temp\\",
+   "-windowstyle hidden",
+   "-w hidden",
+   "frombase64string",
+   "downloadstring",
+   "invoke-expression",
+   "iex(",
+   "certutil -urlcache",
+   "bitsadmin /transfer",
+   "regsvr32 /i:http",
+   "/i:http",
+   "wscript.exe //e:",
+   "cscript.exe //e:"
   ],
   "js_wsh": [
    "wscript",
@@ -424,7 +437,24 @@
    "dwm.exe",
    "logonui.exe",
    "userinit.exe",
-   "rdpclip.exe"
+   "rdpclip.exe",
+   "wlrmdr.exe",
+   "rgnupdt.exe",
+   "wmiadap.exe",
+   "lsaiso.exe",
+   "securityhealthsystray.exe",
+   "sgrmbroker.exe",
+   "musnotification.exe",
+   "musnotifyicon.exe",
+   "usoclient.exe",
+   "slui.exe",
+   "spoolsv.exe",
+   "wudfhost.exe",
+   "dashost.exe",
+   "vssvc.exe",
+   "gamebarpresencewriter.exe",
+   "onedrive.exe",
+   "filecoauth.exe"
   ],
   "sandbox_ruta_ruido": [
    "\\appdata\\local\\microsoft\\edge\\",

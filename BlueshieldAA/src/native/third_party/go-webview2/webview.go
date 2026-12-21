@@ -115,8 +115,9 @@ func NewWithOptions(options WebViewOptions) WebView {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// disable context menu
-	err = settings.PutAreDefaultContextMenusEnabled(options.Debug)
+	// menú del botón derecho activado: la interfaz lo bloquea salvo en campos de texto y texto
+	// seleccionado (para poder Copiar / Pegar)
+	err = settings.PutAreDefaultContextMenusEnabled(true)
 	if err != nil {
 		log.Fatal(err)
 	}

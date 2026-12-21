@@ -35,11 +35,6 @@ type Evt struct {
 	Data     []EvtData // en orden
 }
 
-type EvtData struct {
-	Name  string `xml:"Name,attr"`
-	Value string `xml:",chardata"`
-}
-
 // Get devuelve el dato con ese nombre (o "").
 func (e Evt) Get(name string) string {
 	for _, d := range e.Data {

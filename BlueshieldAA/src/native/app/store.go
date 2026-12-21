@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const AppVersion = "4.5.1"
+const AppVersion = "5.3.0"
 const AppName = "BlueShieldAA"
 
 // Settings: lo que el usuario puede cambiar en Ajustes.

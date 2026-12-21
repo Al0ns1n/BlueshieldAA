@@ -81,6 +81,8 @@ type Engine struct {
 	ver      int
 	busy     bool
 	bgUpd    bool
+	bgN      int             // refrescos en segundo plano en marcha
+	inFlight map[string]bool // analizadores que se están ejecutando ahora mismo
 	status   string
 	prog     [2]int
 	result   string
@@ -125,8 +127,8 @@ func (e *Engine) Log(level, format string, a ...any) {
 	defer e.mu.Unlock()
 	e.logSeq++
 	e.logs = append(e.logs, LogLine{Seq: e.logSeq, T: time.Now().Format("15:04:05"), L: level, M: fmt.Sprintf(format, a...)})
-	if len(e.logs) > 2000 {
-		e.logs = e.logs[len(e.logs)-2000:]
+	if len(e.logs) > 2500 {
+		e.logs = append(make([]LogLine, 0, 2600), e.logs[len(e.logs)-2000:]...)
 	}
 }
 
@@ -362,11 +364,13 @@ func (e *Engine) Scan(quick bool) {
 	}
 	go func() {
 		e.mu.Lock()
+		e.bgN++
 		e.bgUpd = true
 		e.mu.Unlock()
 		e.runScanners(bg, false)
 		e.mu.Lock()
-		e.bgUpd = false
+		e.bgN--
+		e.bgUpd = e.bgN > 0
 		e.mu.Unlock()
 		items := e.Items()
 		e.St.AddScore(Score(items))
@@ -576,21 +580,8 @@ func (e *Engine) Run(ids []string) {
 	e.mu.Unlock()
 	e.Log("title", "━━ %s: %d elemento(s) ━━", map[string]string{"update": "Aplicando cambios", "clean": "Liberando espacio", "fix": "Aplicando ajustes de seguridad"}[e.phase], len(todo))
 
-	restore := false
-	e.St.WithCfg(func(c *Config) { restore = c.Settings.Restore })
-	if restore && needsRestorePoint(todo) {
-		if a, ok := e.actions["restorepoint"]; ok {
-			e.mu.Lock()
-			e.act, e.item = "restore", "Punto de restauración"
-			e.mu.Unlock()
-			e.setStatus("Creando un punto de restauración…")
-			if _, err := a(e, &Item{Name: "Punto de restauración"}); err != nil {
-				e.Log("warn", "No se pudo crear el punto de restauración: %v", err)
-			} else {
-				e.Log("ok", "Punto de restauración creado antes de los cambios.")
-			}
-		}
-	}
+	// 5.3.0: ya no se crea un punto de restauración antes de cada cambio (ocupaba disco sin que
+	// se viera). Si se quiere uno, está en Herramientas → «Crear punto de restauración».
 
 	ok, fail := 0, 0
 	for i, it := range todo {
@@ -925,24 +916,35 @@ func (e *Engine) Refresh(names ...string) {
 	for _, n := range names {
 		want[n] = true
 	}
+	// los que ya se están ejecutando (por el refresco de al abrir, por ejemplo) no se lanzan
+	// otra vez: su resultado llega igual. Los demás arrancan ya, sin esperar a que acabe el otro.
+	e.mu.Lock()
+	if e.inFlight == nil {
+		e.inFlight = map[string]bool{}
+	}
 	var l []Scanner
 	for _, s := range e.scanners {
-		if want[s.Name] {
+		if want[s.Name] && !e.inFlight[s.Name] {
 			l = append(l, s)
+			e.inFlight[s.Name] = true
 		}
 	}
-	e.mu.Lock()
-	if e.bgUpd || len(l) == 0 {
+	if len(l) == 0 {
 		e.mu.Unlock()
 		return
 	}
+	e.bgN++
 	e.bgUpd = true
 	e.mu.Unlock()
 	e.runScanners(l, false)
 	items := e.Items()
 	e.St.SaveItems(items)
 	e.mu.Lock()
-	e.bgUpd = false
+	for _, s := range l {
+		delete(e.inFlight, s.Name)
+	}
+	e.bgN--
+	e.bgUpd = e.bgN > 0
 	e.ver++
 	e.mu.Unlock()
 }

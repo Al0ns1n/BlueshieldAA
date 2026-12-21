@@ -47,6 +47,14 @@ func hidden(cmd *exec.Cmd) *exec.Cmd {
 	return cmd
 }
 
+// hiddenNormal: igual pero con prioridad normal. Para lo que pide el usuario (actualizar,
+// instalar…): winget y los instaladores que lanza HEREDAN la prioridad, y con «por debajo de lo
+// normal» una instalación tarda mucho más en cuanto el equipo tiene algo de carga.
+func hiddenNormal(cmd *exec.Cmd) *exec.Cmd {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	return cmd
+}
+
 func sysDir() string {
 	d, err := windows.GetSystemDirectory()
 	if err != nil {
@@ -270,7 +278,7 @@ func desktopUserHome() string {
 func runExeStream(e *Engine, timeout time.Duration, name string, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := hidden(exec.CommandContext(ctx, name, args...))
+	cmd := hiddenNormal(exec.CommandContext(ctx, name, args...))
 	var all strings.Builder
 	last, lastPct := "", -10
 	ls := &LineSplitter{Emit: func(line string, cr bool) {
@@ -304,7 +312,14 @@ func runExeStream(e *Engine, timeout time.Duration, name string, args ...string)
 		}
 	}}
 	cmd.Stdout, cmd.Stderr = ls, ls
-	err := cmd.Run()
+	// en segundo plano de verdad: el PC sigue yendo fluido mientras se actualiza
+	err := cmd.Start()
+	if err == nil {
+		job := newBgJob()
+		job.add(cmd.Process.Pid)
+		err = cmd.Wait()
+		job.close()
+	}
 	ls.Close()
 	code := 0
 	if cmd.ProcessState != nil {

@@ -766,20 +766,29 @@ func pdfEmbeddedNames(s string) []string {
 	return out
 }
 
+var (
+	reCmtPSBlock = regexp.MustCompile(`(?s)<#.*?#>`)
+	reCmtHash    = regexp.MustCompile(`(?m)^\s*#.*$`)
+	reCmtCBlock  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	reCmtSlash   = regexp.MustCompile(`(?m)^\s*//.*$`)
+	reCmtVBS     = regexp.MustCompile(`(?mi)^\s*('|rem\s).*$`)
+	reCmtBat     = regexp.MustCompile(`(?mi)^\s*(rem(\s|$)|::).*$`)
+)
+
 // stripComments quita los comentarios del código para que lo que se "comenta" no cuente.
 func stripComments(src, ext string) string {
 	var reBlock, reLine *regexp.Regexp
 	switch ext {
 	case ".ps1", ".psm1":
-		reBlock, reLine = regexp.MustCompile(`(?s)<#.*?#>`), regexp.MustCompile(`(?m)^\s*#.*$`)
+		reBlock, reLine = reCmtPSBlock, reCmtHash
 	case ".js", ".jse", ".mjs", ".cjs", ".ts":
-		reBlock, reLine = regexp.MustCompile(`(?s)/\*.*?\*/`), regexp.MustCompile(`(?m)^\s*//.*$`)
+		reBlock, reLine = reCmtCBlock, reCmtSlash
 	case ".vbs", ".vbe":
-		reLine = regexp.MustCompile(`(?mi)^\s*('|rem\s).*$`)
+		reLine = reCmtVBS
 	case ".bat", ".cmd":
-		reLine = regexp.MustCompile(`(?mi)^\s*(rem(\s|$)|::).*$`)
+		reLine = reCmtBat
 	case ".py", ".sh", ".rb", ".pl":
-		reLine = regexp.MustCompile(`(?m)^\s*#.*$`)
+		reLine = reCmtHash
 	}
 	if reBlock != nil {
 		src = reBlock.ReplaceAllString(src, "")
