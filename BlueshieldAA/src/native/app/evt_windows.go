@@ -27,32 +27,6 @@ var (
 	evtInsufficent = uintptr(windows.ERROR_INSUFFICIENT_BUFFER)
 )
 
-// Evt: lo que nos interesa de un evento.
-type Evt struct {
-	ID       int
-	Provider string
-	Time     time.Time
-	Data     []EvtData // en orden
-}
-
-// Get devuelve el dato con ese nombre (o "").
-func (e Evt) Get(name string) string {
-	for _, d := range e.Data {
-		if strings.EqualFold(d.Name, name) {
-			return strings.TrimSpace(d.Value)
-		}
-	}
-	return ""
-}
-
-// First: el primer dato (equivale a Properties[0] de PowerShell).
-func (e Evt) First() string {
-	if len(e.Data) > 0 {
-		return strings.TrimSpace(e.Data[0].Value)
-	}
-	return ""
-}
-
 type evtXML struct {
 	System struct {
 		Provider struct {
@@ -181,4 +155,22 @@ func xpEvents(ids []int, provider string, since time.Duration) string {
 		return "*"
 	}
 	return "*[System[" + strings.Join(c, " and ") + "]]"
+}
+
+// evtSystemWeek lee de una sola pasada todo lo que interesa del registro «Sistema». Si Windows
+// no aceptase el filtro combinado, se pide por separado como antes.
+func evtSystemWeek(since time.Duration) []Evt {
+	var o []string
+	for _, id := range sysEvtIDs {
+		o = append(o, fmt.Sprintf("EventID=%d", id))
+	}
+	o = append(o, "Provider[@Name='"+wheaProvider+"']")
+	xp := fmt.Sprintf("*[System[(%s) and TimeCreated[timediff(@SystemTime) <= %d]]]", strings.Join(o, " or "), since.Milliseconds())
+	l, err := evtQuery("System", xp, 6000)
+	if err == nil {
+		return l
+	}
+	l, _ = evtQuery("System", xpEvents(sysEvtIDs, "", since), 6000)
+	w, _ := evtQuery("System", xpEvents(nil, wheaProvider, since), evGroupMax)
+	return append(l, w...)
 }

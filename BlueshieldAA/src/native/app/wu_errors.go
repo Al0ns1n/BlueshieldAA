@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // wuErrText: lo que significa un código de error de Windows Update, en cristiano.
 func wuErrText(code uint32) string {
@@ -43,4 +46,11 @@ func wuRetryable(code uint32) bool {
 		return true
 	}
 	return false
+}
+
+// isDefenderSig: actualización de firmas de Microsoft Defender (la de todos los días).
+func isDefenderSig(title, kb string) bool {
+	t := strings.ToLower(title)
+	return kb == "2267602" || strings.Contains(t, "kb2267602") || (strings.Contains(t, "defender") &&
+		(strings.Contains(t, "inteligencia de seguridad") || strings.Contains(t, "security intelligence") || strings.Contains(t, "definition update") || strings.Contains(t, "actualización de definiciones")))
 }

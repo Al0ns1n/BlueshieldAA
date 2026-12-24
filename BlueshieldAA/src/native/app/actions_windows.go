@@ -35,41 +35,84 @@ func registerActions(e *Engine) {
 		}
 	}
 
-	e.AddAction("winget", func(e *Engine, it *Item) (string, error) { return wingetUpgrade(e, it, e.TakeFlag("cerrar:"+it.ID)) })
-	e.AddAction("winupdate", need(func(e *Engine, it *Item) (string, error) {
-		e.SetSub("Descargando e instalando con Windows Update", -1)
-		e.Cmd("Windows Update: instalar %s", it.Arg)
-		reboot, err := wuInstall(e, it.Arg)
-		if errors.Is(err, errWUReboot) {
-			return "", err
+	// 5.4.0: los programas van de 3 en 3. winget descarga en paralelo y él mismo pone en cola la
+	// parte de instalar (tiene un cerrojo entre procesos), así que dos instaladores no se pisan.
+	e.AddTask("winget", 3, func(t *Task, it *Item) TaskResult {
+		if strings.EqualFold(it.Arg, "Microsoft.AppInstaller") {
+			// es el propio winget: al actualizarse corta lo que esté haciendo, así que va solo y al final
+			return TaskResult{Later: func(t *Task) (string, error) {
+				r := wingetUpgrade(t, it, false)
+				if r.Later != nil {
+					return r.Later(t)
+				}
+				return r.Status, r.Err
+			}}
 		}
-		if err != nil {
-			// plan B: que lo haga la propia Configuración de Windows (se abre buscando)
-			openURLAsUser("ms-settings:windowsupdate-action")
-			return "", fmt.Errorf("%v. Se ha abierto Configuración → Windows Update para que la instale Windows directamente", err)
-		}
-		if reboot {
-			it.Reboot = true
-			wuDoneMark(e, it.Arg)
-			e.Out("Instalada. Falta reiniciar el equipo para que se aplique.")
-			return "Pendiente", nil
-		}
-		wuDoneMark(e, it.Arg) // por si Windows aún la lista un rato
-		return "Actualizado", nil
-	}))
-
-	e.AddAction("defsig", func(e *Engine, it *Item) (string, error) {
+		return wingetUpgrade(t, it, e.TakeFlag("cerrar:"+it.ID))
+	})
+	e.AddTask("defsig", 1, func(t *Task, it *Item) TaskResult {
 		mp := filepath.Join(os.Getenv("ProgramFiles"), "Windows Defender", "MpCmdRun.exe")
-		e.Cmd("MpCmdRun.exe -SignatureUpdate")
-		e.SetSub("Descargando las firmas del antivirus", -1)
-		out, code, err := runExeStream(e, 15*time.Minute, mp, "-SignatureUpdate")
+		t.Cmd("MpCmdRun.exe -SignatureUpdate")
+		t.SetSub("Descargando las firmas del antivirus", -1)
+		out, code, err := runExeStream(t, 15*time.Minute, mp, "-SignatureUpdate")
+		if err == nil && code == 0 {
+			if it.Arg != "" {
+				wuDoneMark(e, it.Arg)
+				wuInstalledSomething()
+			}
+			return TaskResult{Status: "Al día"}
+		}
+		if it.Arg != "" && isAdmin() { // plan B: la misma actualización por Windows Update
+			t.Out("El antivirus no ha podido actualizarse por su cuenta; se intenta con Windows Update…")
+			if _, err2 := wuInstall(t, it.Arg); err2 == nil {
+				wuDoneMark(e, it.Arg)
+				wuInstalledSomething()
+				return TaskResult{Status: "Al día"}
+			}
+		}
 		if err != nil {
-			return "", err
+			return TaskResult{Err: err}
 		}
-		if code != 0 {
-			return "", fmt.Errorf("no se pudieron actualizar las firmas: %s", firstLine(out))
+		return TaskResult{Err: fmt.Errorf("no se pudieron actualizar las firmas: %s", firstLine(out))}
+	})
+	// Windows Update de una vez: una búsqueda, una descarga y una instalación para todas
+	e.AddBatch("winupdate", func(t *Task, items []*Item) map[string]BatchResult {
+		out := map[string]BatchResult{}
+		if !isAdmin() {
+			for _, it := range items {
+				out[it.ID] = BatchResult{Err: fmt.Errorf("hace falta abrir BlueShieldAA con permisos de administrador")}
+			}
+			return out
 		}
-		return "Al día", nil
+		var ids []string
+		for _, it := range items {
+			ids = append(ids, it.Arg)
+		}
+		t.Cmd("Windows Update: instalar %d actualización(es) de una vez", len(ids))
+		res := wuInstallMany(t, ids)
+		wuInstalledSomething()
+		opened := false
+		for _, it := range items {
+			o := res[it.Arg]
+			switch {
+			case errors.Is(o.Err, errWUReboot):
+				out[it.ID] = BatchResult{Err: o.Err}
+			case o.Err != nil:
+				if !opened { // plan B: que lo haga la propia Configuración de Windows
+					openURLAsUser("ms-settings:windowsupdate-action")
+					opened = true
+				}
+				out[it.ID] = BatchResult{Err: fmt.Errorf("%v. Se ha abierto Configuración → Windows Update para que la instale Windows directamente", o.Err)}
+			case o.Reboot:
+				it.Reboot = true
+				wuDoneMark(e, it.Arg)
+				out[it.ID] = BatchResult{Status: "Pendiente"}
+			default:
+				wuDoneMark(e, it.Arg)
+				out[it.ID] = BatchResult{Status: "Actualizado"}
+			}
+		}
+		return out
 	})
 	e.AddAction("cfa", func(e *Engine, it *Item) (string, error) {
 		// La protección contra ransomware de Defender la activa el usuario desde Seguridad de
@@ -198,6 +241,7 @@ var hardFixes = map[string]func(e *Engine) error{
 		if code != 0 && code != 3010 {
 			return fmt.Errorf("%s", firstLine(cleanConsole(out)))
 		}
+		forgetFeatures() // ha cambiado: que se vuelva a mirar de verdad
 		return nil
 	},
 }
@@ -271,7 +315,7 @@ func procNames(l []procInfo) string {
 }
 
 // closeGracefully pide a los procesos que se cierren como si se pulsara la X (nunca a la fuerza).
-func closeGracefully(e *Engine, l []procInfo) bool {
+func closeGracefully(e Con, l []procInfo) bool {
 	pids := map[int]bool{}
 	for _, p := range l {
 		pids[p.ID] = true
@@ -306,16 +350,19 @@ func wingetSource(id string) string {
 	return ""
 }
 
-// quickVersion: versión instalada leyendo el registro (milisegundos). Si no se encuentra el
-// programa por su nombre, se pregunta a winget como antes.
-func quickVersion(it *Item) string {
+// regVersion: versión instalada leyendo solo el registro (milisegundos); "" si no se encuentra.
+// msix: si el programa va empaquetado (ChatGPT, Outlook nuevo…), su paquete.
+func regVersion(it *Item, msix *MsixPkg) string {
+	if msix != nil {
+		return MsixVersion(msixPackages(), *msix)
+	}
 	key := NameKey(it.Name)
 	for _, a := range appsQuick(true) {
 		if k := NameKey(a.Name); (k == key || len(key) >= 6 && strings.HasPrefix(k, key)) && a.Version != "" {
 			return a.Version
 		}
 	}
-	return installedVersion(wingetPath(), it.Arg)
+	return ""
 }
 
 // RestorePoint: un punto de restauración de Windows.
@@ -391,11 +438,16 @@ func installedVersion(wg, id string) string {
 	return ""
 }
 
-// runWinget ejecuta winget (reintenta una vez si hay otra instalación en marcha) y comprueba
+// upTo: ¿la versión v ya es la que se ofrecía?
+func upTo(v string, it *Item) bool {
+	return v != "" && (it.Available == "" || it.Available == "-" || CompareVersions(v, it.Available) >= 0)
+}
+
+// runWinget ejecuta winget (reintenta si hay otra instalación en marcha) y comprueba
 // de verdad la versión instalada al terminar.
-func runWinget(e *Engine, wg string, it *Item, args []string) (WingetResult, error) {
+func runWinget(e Con, wg string, it *Item, msix *MsixPkg, args []string) (WingetResult, error) {
 	var res WingetResult
-	for attempt := 1; attempt <= 2; attempt++ {
+	for attempt := 1; attempt <= 4; attempt++ {
 		e.Cmd("winget %s", strings.Join(args, " "))
 		e.SetSub("Buscando el paquete", -1)
 		o, code, err := runExeStream(e, 30*time.Minute, wg, args...)
@@ -403,26 +455,35 @@ func runWinget(e *Engine, wg string, it *Item, args []string) (WingetResult, err
 			return res, err
 		}
 		res = InterpretWinget(o, code)
-		if res.OK || !res.Retry || attempt == 2 {
+		if res.OK || !res.Retry || attempt == 4 {
 			break
 		}
 		e.Log("warn", "Hay otra instalación en marcha; se reintenta dentro de 20 s…")
 		e.SetSub("Esperando a que termine otra instalación", -1)
 		time.Sleep(20 * time.Second)
 	}
-	if res.OK {
-		e.SetSub("Comprobando la versión instalada", -1)
-		now := quickVersion(it)
-		if now != "" && it.Available != "" && it.Available != "-" && CompareVersions(now, it.Available) < 0 {
-			now = installedVersion(wg, it.Arg) // el registro puede tener una entrada vieja: que lo confirme winget
+	if !res.OK {
+		return res, nil
+	}
+	e.SetSub("Comprobando la versión instalada", -1)
+	now := regVersion(it, msix)
+	if !upTo(now, it) && !res.AppRestart && !res.Reboot {
+		// el registro no lo sabe o tiene una entrada vieja: que lo confirme winget (más lento)
+		if v := installedVersion(wg, it.Arg); v != "" {
+			now = v
 		}
-		if now != "" && it.Available != "" && it.Available != "-" && CompareVersions(now, it.Available) < 0 && !res.Reboot {
-			res.OK = false
-			res.Message = fmt.Sprintf("El instalador terminó sin error, pero la versión instalada sigue siendo %s (se esperaba %s).", now, it.Available)
-		} else if now != "" {
-			it.Current = now
-			e.Out("Versión instalada ahora: " + now)
-		}
+	}
+	switch {
+	case upTo(now, it):
+		it.Current = now
+		res.AppRestart = false
+		e.Out("Versión instalada ahora: " + now)
+	case msix != nil && !res.Reboot && now != "" && len(procsIn([]string{msix.Root})) > 0:
+		// empaquetado y abierto: Windows ya la tiene y la cambia al cerrarlo
+		res.AppRestart = true
+	case now != "" && !res.Reboot && !res.AppRestart:
+		res.OK = false
+		res.Message = fmt.Sprintf("El instalador terminó sin error, pero la versión instalada sigue siendo %s (se esperaba %s).", now, it.Available)
 	}
 	return res, nil
 }
@@ -432,14 +493,22 @@ func runWinget(e *Engine, wg string, it *Item, args []string) (WingetResult, err
 // mira qué es de verdad: procesos que se ejecutan DESDE LA CARPETA DEL PROGRAMA (no por
 // parecido de nombre, que confundía «Python Launcher» con pythonw) y otros programas que
 // tienen cargados sus archivos. Si aun así no se puede, plan B.
-func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
+func wingetUpgrade(e *Task, it *Item, closeFirst bool) TaskResult {
+	bad := func(format string, a ...any) TaskResult { return TaskResult{Err: fmt.Errorf(format, a...)} }
 	wg := wingetPath()
 	if wg == "" {
-		return "", fmt.Errorf("no se encuentra winget")
+		return bad("no se encuentra winget")
 	}
 	from := it.Current
 	e.SetSub("Identificando "+it.Name, -1)
-	dirs := programDirs(e, it.Name)
+	dirs := programDirs(e.Engine, it.Name)
+	var msix *MsixPkg
+	if p, ok := MsixFor(msixPackages(), it.Arg, it.Name, from); ok {
+		msix = &p
+		if p.Root != "" && !contains(dirs, p.Root) {
+			dirs = append(dirs, p.Root)
+		}
+	}
 	if len(dirs) > 0 {
 		e.Log("info", "Carpeta de %s: %s", it.Name, strings.Join(dirs, " · "))
 	}
@@ -451,20 +520,34 @@ func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
 			if closeFirst {
 				e.SetSub("Cerrando "+it.Name, -1)
 				if !closeGracefully(e, apps) {
-					return "", fmt.Errorf("%s no se ha cerrado (puede tener algo sin guardar). Ciérralo a mano y vuelve a intentarlo", it.Name)
+					return bad("%s no se ha cerrado (puede tener algo sin guardar o seguir junto al reloj: clic derecho en su icono → Salir). Ciérralo a mano y vuelve a intentarlo", it.Name)
 				}
 			}
 		} else {
 			running = mine[0].Path
 		}
 	}
+	if closeFirst { // si la versión nueva ya estaba esperando a que se cerrara, Windows la aplica ahora
+		for i := 0; i < 5; i++ {
+			if v := regVersion(it, msix); upTo(v, it) && from != v {
+				it.Current, it.Alt, it.AltLabel = v, "", ""
+				e.Out("Versión instalada ahora: " + v)
+				e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: "OK"})
+				return TaskResult{Status: "Actualizado"}
+			}
+			if msix == nil {
+				break
+			}
+			time.Sleep(700 * time.Millisecond)
+		}
+	}
 	args := []string{"upgrade", "--id", it.Arg, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--include-unknown"}
 	if src := wingetSource(it.Arg); src != "" {
 		args = append(args, "--source", src) // no preguntar a la Microsoft Store si no es suyo (es lo más lento)
 	}
-	res, err := runWinget(e, wg, it, args)
+	res, err := runWinget(e, wg, it, msix, args)
 	if err != nil {
-		return "", err
+		return TaskResult{Err: err}
 	}
 	// Algo está en uso: ¿qué, exactamente?
 	if !res.OK && res.InUse && len(dirs) > 0 {
@@ -476,7 +559,7 @@ func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
 			e.Log("info", "Se paran un momento los servicios de %s: %s", it.Name, strings.Join(names, ", "))
 			stopped := stopAppServices(e, names)
 			if len(stopped) > 0 {
-				if r, err := runWinget(e, wg, it, args); err == nil {
+				if r, err := runWinget(e, wg, it, msix, args); err == nil {
 					res = r
 				}
 				startAppServices(e, stopped)
@@ -488,7 +571,7 @@ func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
 			if closeFirst {
 				e.Log("info", "Se pide que se cierren con normalidad: %s", procNames(who))
 				if closeGracefully(e, who) {
-					if r, err := runWinget(e, wg, it, args); err == nil {
+					if r, err := runWinget(e, wg, it, msix, args); err == nil {
 						res = r
 					}
 				}
@@ -498,34 +581,57 @@ func wingetUpgrade(e *Engine, it *Item, closeFirst bool) (string, error) {
 			}
 		}
 	}
-	if !res.OK {
-		e.Log("warn", "winget no ha podido: %s", res.Message)
-		if st, ok := planB(e, it, wg, res, running, from); ok {
-			result := "OK"
-			if st == "Abierto" {
-				result = "Abierto"
-				e.Log("warn", "%s", it.Name+" está abierto para que termine de actualizarse; al volver a analizar se comprobará la versión.")
-			}
-			e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: result})
-			if st != "Abierto" {
-				it.Alt, it.AltLabel = "", ""
-			}
-			if st == "Pendiente" {
-				it.Reboot = true
-			}
-			return st, nil
+	hist := func(result string) {
+		e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: result})
+	}
+	if res.OK {
+		it.Alt, it.AltLabel = "", ""
+		switch {
+		case res.AppRestart:
+			// ya está instalada: solo falta que se cierre el programa. No hay que descargarla más veces
+			hist("OK")
+			deferUpdate(it.Arg, it.Available)
+			setDeferred(it)
+			e.Log("info", "La versión %s ya está instalada: se aplica al cerrar %s del todo y volverlo a abrir.", it.Available, it.Name)
+			return TaskResult{Status: "Pendiente"}
+		case res.Reboot:
+			hist("OK")
+			it.Reboot = true
+			return TaskResult{Status: "Pendiente"}
 		}
-		e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: "Error"})
+		hist("OK")
+		return TaskResult{Status: "Actualizado"}
+	}
+	e.Log("warn", "winget no ha podido: %s", res.Message)
+	fail := func() (string, error) {
+		hist("Error")
 		if res.InUse {
 			it.Alt, it.AltLabel = "closeupdate", "Cerrar y actualizar"
 		}
 		return "", fmt.Errorf("%s", res.Message)
 	}
-	e.St.AddHist(HistEntry{Name: it.Name, WingetID: it.Arg, Source: "manual", From: from, To: it.Available, Result: "OK"})
-	it.Alt, it.AltLabel = "", ""
-	if res.Reboot {
-		it.Reboot = true
-		return "Pendiente", nil
+	if res.InUse && msix != nil {
+		// empaquetado y en uso: volver a descargarlo daría lo mismo; hay que cerrarlo
+		_, err := fail()
+		return TaskResult{Err: err}
 	}
-	return "Actualizado", nil
+	// Las otras vías son lentas (o necesitan al usuario): van al final, con los demás ya terminados
+	return TaskResult{Later: func(t *Task) (string, error) {
+		st, ok := planB(t, it, wg, msix, res, running, from)
+		if !ok {
+			return fail()
+		}
+		result := "OK"
+		if st == "Abierto" {
+			result = "Abierto"
+			t.Log("warn", "%s", it.Name+" está abierto para que termine de actualizarse; se comprueba solo durante unos minutos.")
+		} else {
+			it.Alt, it.AltLabel = "", ""
+		}
+		hist(result)
+		if st == "Pendiente" {
+			it.Reboot = true
+		}
+		return st, nil
+	}}
 }

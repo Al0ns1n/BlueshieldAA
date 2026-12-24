@@ -1178,3 +1178,17 @@ html.tdark .ev-sv.g{color:#4ade80}html.tdark .ev-sv.a{color:#fbbf24}html.tdark .
 #p-clean .cl-body{flex:1 0 auto;min-height:min(560px,calc(100vh - 330px))}
 #p-clean .cx{min-height:440px}
 #p-clean.page.fill>*{flex-shrink:0}
+
+/* 5.4.0 · varias tareas a la vez en la ventana de progreso */
+.sc-jobs{display:none;flex-direction:column;gap:7px;width:min(620px,92%);max-width:100%}
+.sc-jobs.on{display:flex}
+.sc-job{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) 120px 40px;align-items:center;gap:12px;font:500 12px var(--mono);color:color-mix(in srgb,var(--mc) 45%,#cbd5e1)}
+.sc-job>b{font:600 13px Inter,sans-serif;color:#eef2fb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.sc-job>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.sc-job>i{display:block;height:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+.sc-job u{display:block;height:100%;border-radius:4px;background:var(--mc);transition:width .4s ease}
+.sc-job.ind u{animation:subind 1.2s ease-in-out infinite}
+.sc-job>em{font-style:normal;text-align:right;color:#94a3b8}
+/* ventana baja: la escena y la consola encogen para que no se tapen las tareas */
+@media (max-height:780px){.sc-term{height:150px}.isostage{zoom:.8}.sc-blips{max-height:62px;overflow:hidden}}
+@media (max-height:690px){.sc-term{height:112px;margin-bottom:14px}.isostage{zoom:.62}.sc-mid{gap:5px}.sc-blips{max-height:30px}}

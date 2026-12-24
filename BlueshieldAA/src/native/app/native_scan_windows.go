@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -97,78 +98,142 @@ func ip(i int) *int   { return &i }
 
 func secInfoNative() SecInfo {
 	var s SecInfo
-	if rows, err := wmiQuery(nsSecCtr, "SELECT displayName, productState FROM AntiVirusProduct"); err == nil {
-		for _, r := range rows {
-			s.AV = append(s.AV, struct {
-				Name  string `json:"name"`
-				State int    `json:"state"`
-			}{toStr(r["displayName"]), int(toI64(r["productState"]))})
-		}
-	}
-	if rows, err := wmiQuery(nsDefender, "SELECT AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureAge, IsTamperProtected FROM MSFT_MpComputerStatus"); err == nil && len(rows) > 0 {
-		r := rows[0]
-		s.DefPresent = true
-		s.DefEnabled = toBool(r["AntivirusEnabled"])
-		s.DefRT = toBool(r["RealTimeProtectionEnabled"])
-		s.DefSigAge = int(toI64(r["AntivirusSignatureAge"]))
-		if r["IsTamperProtected"] != nil {
-			s.DefTamper = bp(toBool(r["IsTamperProtected"]))
-		}
-		if pr, err := wmiQuery(nsDefender, "SELECT EnableControlledFolderAccess FROM MSFT_MpPreference"); err == nil && len(pr) > 0 {
-			s.CFA = ip(int(toI64(pr[0]["EnableControlledFolderAccess"])))
-		}
-	}
-	if fw, err := firewallState(); err == nil {
-		for _, p := range fwProfiles {
-			s.FW = append(s.FW, struct {
-				Name    string `json:"Name"`
-				Enabled bool   `json:"Enabled"`
-			}{p.name, fw[p.name]})
-		}
-	}
-	sysDrive := os.Getenv("SystemDrive")
-	if rows, err := wmiQuery(nsBitlock, "SELECT ProtectionStatus FROM Win32_EncryptableVolume WHERE DriveLetter='"+sysDrive+"'"); err == nil && len(rows) > 0 {
-		s.BL = ip(int(toI64(rows[0]["ProtectionStatus"])))
-	}
+	// cada consulta va por su cuenta y a la vez (cada una rellena campos distintos)
+	par(
+		func() {
+			if rows, err := wmiQuery(nsSecCtr, "SELECT displayName, productState FROM AntiVirusProduct"); err == nil {
+				for _, r := range rows {
+					s.AV = append(s.AV, struct {
+						Name  string `json:"name"`
+						State int    `json:"state"`
+					}{toStr(r["displayName"]), int(toI64(r["productState"]))})
+				}
+			}
+		},
+		func() {
+			rows, err := wmiQuery(nsDefender, "SELECT AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureAge, IsTamperProtected FROM MSFT_MpComputerStatus")
+			if err != nil || len(rows) == 0 {
+				return
+			}
+			r := rows[0]
+			s.DefPresent = true
+			s.DefEnabled = toBool(r["AntivirusEnabled"])
+			s.DefRT = toBool(r["RealTimeProtectionEnabled"])
+			s.DefSigAge = int(toI64(r["AntivirusSignatureAge"]))
+			if r["IsTamperProtected"] != nil {
+				s.DefTamper = bp(toBool(r["IsTamperProtected"]))
+			}
+			if pr, err := wmiQuery(nsDefender, "SELECT EnableControlledFolderAccess FROM MSFT_MpPreference"); err == nil && len(pr) > 0 {
+				s.CFA = ip(int(toI64(pr[0]["EnableControlledFolderAccess"])))
+			}
+		},
+		func() {
+			if fw, err := firewallState(); err == nil {
+				for _, p := range fwProfiles {
+					s.FW = append(s.FW, struct {
+						Name    string `json:"Name"`
+						Enabled bool   `json:"Enabled"`
+					}{p.name, fw[p.name]})
+				}
+			}
+		},
+		func() {
+			if rows, err := wmiQuery(nsBitlock, "SELECT ProtectionStatus FROM Win32_EncryptableVolume WHERE DriveLetter='"+os.Getenv("SystemDrive")+"'"); err == nil && len(rows) > 0 {
+				s.BL = ip(int(toI64(rows[0]["ProtectionStatus"])))
+			}
+		},
+		func() {
+			if rows, err := wmiQuery(nsSMB, "SELECT EnableSMB1Protocol FROM MSFT_SmbServerConfiguration"); err == nil && len(rows) > 0 {
+				s.SMB1 = bp(toBool(rows[0]["EnableSMB1Protocol"]))
+			}
+		},
+		func() { s.PSv2 = optionalFeature("MicrosoftWindowsPowerShellV2Root") },
+		func() {
+			if g, ok := guestAccount(); ok {
+				s.Guest = bp(!g.disabled)
+			}
+		},
+	)
 	const sys = `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`
 	s.LUA = regDW(registry.LOCAL_MACHINE, sys, "EnableLUA")
 	s.Consent = regDW(registry.LOCAL_MACHINE, sys, "ConsentPromptBehaviorAdmin")
-	if rows, err := wmiQuery(nsSMB, "SELECT EnableSMB1Protocol FROM MSFT_SmbServerConfiguration"); err == nil && len(rows) > 0 {
-		s.SMB1 = bp(toBool(rows[0]["EnableSMB1Protocol"]))
-	}
 	s.RDPDeny = regDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Terminal Server`, "fDenyTSConnections")
 	s.RDPNLA = regDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp`, "UserAuthentication")
-	if g, ok := guestAccount(); ok {
-		s.Guest = bp(!g.disabled)
-	}
 	if v := regDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\SecureBoot\State`, "UEFISecureBootEnabled"); v != nil {
 		s.SecureBoot = bp(*v == 1)
 	}
-	s.Reboot = regExists(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending`) ||
-		regExists(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired`)
+	s.Reboot = wuRebootPending()
 	s.WDigest = regDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest`, "UseLogonCredential")
 	s.LLMNR = regDW(registry.LOCAL_MACHINE, `SOFTWARE\Policies\Microsoft\Windows NT\DNSClient`, "EnableMulticast")
 	s.PPL = regDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Lsa`, "RunAsPPL")
 	s.AutoRun = regDW(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer`, "NoDriveTypeAutoRun")
 	s.LMCompat = regDW(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Lsa`, "LmCompatibilityLevel")
-	s.PSv2 = optionalFeatureState("MicrosoftWindowsPowerShellV2Root")
 	s.Edition = regStr(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "EditionID")
 	return s
 }
 
+// Las características opcionales de Windows casi nunca cambian, pero preguntarlas es de lo más
+// lento que hay (Windows las recorre todas aunque se pida una). El valor se guarda un día; se
+// olvida en cuanto BlueShieldAA cambia una.
+var featCache struct {
+	sync.Mutex
+	path string // la pone main
+	m    map[string]featState
+}
+
+type featState struct {
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+}
+
+func optionalFeature(name string) string {
+	featCache.Lock()
+	if featCache.m == nil {
+		featCache.m = map[string]featState{}
+		if featCache.path != "" {
+			_ = readJSON(featCache.path, &featCache.m)
+		}
+	}
+	c, ok := featCache.m[name]
+	featCache.Unlock()
+	if ok && time.Since(c.At) < 24*time.Hour && time.Since(c.At) >= 0 {
+		return c.State
+	}
+	st, err := optionalFeatureState(name)
+	if err != nil {
+		return c.State // no ha contestado: lo último que se supo
+	}
+	featCache.Lock()
+	featCache.m[name] = featState{st, time.Now()}
+	if featCache.path != "" {
+		_ = writeJSON(featCache.path, featCache.m)
+	}
+	featCache.Unlock()
+	return st
+}
+
+func forgetFeatures() {
+	featCache.Lock()
+	featCache.m = map[string]featState{}
+	if featCache.path != "" {
+		_ = os.Remove(featCache.path)
+	}
+	featCache.Unlock()
+}
+
 // optionalFeatureState: "Enabled", "Disabled" o "" si no existe.
-func optionalFeatureState(name string) string {
+func optionalFeatureState(name string) (string, error) {
 	rows, err := wmiQuery(nsCIM, "SELECT InstallState FROM Win32_OptionalFeature WHERE Name='"+name+"'")
 	if err != nil || len(rows) == 0 {
-		return ""
+		return "", err
 	}
 	switch toI64(rows[0]["InstallState"]) {
 	case 1:
-		return "Enabled"
+		return "Enabled", nil
 	case 2:
-		return "Disabled"
+		return "Disabled", nil
 	}
-	return ""
+	return "", nil
 }
 
 // ---------- cuentas locales (NetAPI) ----------
@@ -313,12 +378,21 @@ type physDisk struct {
 }
 
 func physicalDisks() []physDisk {
-	rows, err := wmiQuery(nsStorage, "SELECT DeviceId, FriendlyName, MediaType, BusType, HealthStatus, Size FROM MSFT_PhysicalDisk")
+	var rows, rr []WMIRow
+	var err, err2 error
+	par(
+		func() {
+			rows, err = wmiQuery(nsStorage, "SELECT DeviceId, FriendlyName, MediaType, BusType, HealthStatus, Size FROM MSFT_PhysicalDisk")
+		},
+		func() {
+			rr, err2 = wmiQuery(nsStorage, "SELECT DeviceId, Wear, Temperature, ReadErrorsUncorrected FROM MSFT_StorageReliabilityCounter")
+		},
+	)
 	if err != nil {
 		return nil
 	}
 	rel := map[string]WMIRow{}
-	if rr, err := wmiQuery(nsStorage, "SELECT DeviceId, Wear, Temperature, ReadErrorsUncorrected FROM MSFT_StorageReliabilityCounter"); err == nil {
+	if err2 == nil {
 		for _, r := range rr {
 			rel[toStr(r["DeviceId"])] = r
 		}
@@ -346,15 +420,21 @@ func physicalDisks() []physDisk {
 
 func hwInfoNative() HWInfo {
 	var h HWInfo
-	for _, d := range physicalDisks() {
-		h.Disks = append(h.Disks, d.DiskHW)
-	}
-	if s, err := wmiQuery(nsWMI, "SELECT DesignedCapacity FROM BatteryStaticData"); err == nil && len(s) > 0 {
-		h.BatDesign = toI64(s[0]["DesignedCapacity"])
-		if f, err := wmiQuery(nsWMI, "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity"); err == nil && len(f) > 0 {
-			h.BatFull = toI64(f[0]["FullChargedCapacity"])
-		}
-	}
+	par(
+		func() {
+			for _, d := range physicalDisks() {
+				h.Disks = append(h.Disks, d.DiskHW)
+			}
+		},
+		func() {
+			if s, err := wmiQuery(nsWMI, "SELECT DesignedCapacity FROM BatteryStaticData"); err == nil && len(s) > 0 {
+				h.BatDesign = toI64(s[0]["DesignedCapacity"])
+				if f, err := wmiQuery(nsWMI, "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity"); err == nil && len(f) > 0 {
+					h.BatFull = toI64(f[0]["FullChargedCapacity"])
+				}
+			}
+		},
+	)
 	root, _ := windows.UTF16PtrFromString(os.Getenv("SystemDrive") + `\`)
 	var free, total, tfree uint64
 	if windows.GetDiskFreeSpaceEx(root, &free, &total, &tfree) == nil {
@@ -367,78 +447,17 @@ func hwInfoNative() HWInfo {
 
 func eventsNative() []EvGroup {
 	week := 7 * 24 * time.Hour
-	var r []EvGroup
-	last := func(l []Evt) string { return l[0].Time.Format("2006-01-02 15:04") }
-	grp := func(k, ch string, ids []int, prov string) []Evt {
-		l, _ := evtQuery(ch, xpEvents(ids, prov, week), 500)
-		if len(l) > 0 {
-			r = append(r, EvGroup{Kind: k, Count: len(l), Last: last(l)})
-		}
-		return l
-	}
-	top := func(l []Evt, get func(Evt) string, n int) string {
-		c := map[string]int{}
-		for _, e := range l {
-			if v := get(e); v != "" {
-				c[v]++
-			}
-		}
-		type kv struct {
-			k string
-			n int
-		}
-		var s []kv
-		for k, v := range c {
-			s = append(s, kv{k, v})
-		}
-		sort.Slice(s, func(i, j int) bool { return s[i].n > s[j].n || (s[i].n == s[j].n && s[i].k < s[j].k) })
-		var o []string
-		for i, x := range s {
-			if i >= n {
-				break
-			}
-			o = append(o, fmt.Sprintf("%s (%d)", x.k, x.n))
-		}
-		return strings.Join(o, ", ")
-	}
-	grp("power41", "System", []int{41}, "Microsoft-Windows-Kernel-Power")
-	grp("bugcheck", "System", []int{1001}, "Microsoft-Windows-WER-SystemErrorReporting")
-	grp("disk", "System", []int{7, 11, 51, 153}, "disk")
-	grp("whea", "System", nil, "Microsoft-Windows-WHEA-Logger")
-	if a, _ := evtQuery("Application", xpEvents([]int{1000}, "", week), 500); len(a) > 0 {
-		r = append(r, EvGroup{Kind: "appcrash", Count: len(a), Last: last(a), Extra: "Programas: " + top(a, func(e Evt) string { return e.First() }, 6)})
-	}
-	if s, _ := evtQuery("System", xpEvents([]int{7031, 7034}, "", week), 500); len(s) > 0 {
-		r = append(r, EvGroup{Kind: "svcfail", Count: len(s), Last: last(s), Extra: "Servicios: " + top(s, func(e Evt) string { return e.First() }, 6)})
-	}
-	if d, _ := evtQuery("Microsoft-Windows-Windows Defender/Operational", xpEvents([]int{1116, 1117}, "", week), 200); len(d) > 0 {
-		seen := map[string]bool{}
-		var tn []string
-		for _, e := range d {
-			if n := e.Get("Threat Name"); n != "" && !seen[n] && len(tn) < 5 {
-				seen[n] = true
-				tn = append(tn, n)
-			}
-		}
-		r = append(r, EvGroup{Kind: "defthreat", Count: len(d), Last: last(d), Extra: "Amenazas: " + strings.Join(tn, ", ")})
-	}
-	if n, _ := evtQuery("System", xpEvents([]int{7045}, "", week), 100); len(n) > 0 {
-		seen := map[string]bool{}
-		var nm []string
-		for _, e := range n {
-			v := e.Get("ServiceName")
-			if v == "" {
-				v = e.First()
-			}
-			if v != "" && !seen[v] && len(nm) < 8 {
-				seen[v] = true
-				nm = append(nm, v)
-			}
-		}
-		r = append(r, EvGroup{Kind: "newsvc", Count: len(n), Last: last(n), Extra: "Servicios: " + strings.Join(nm, ", ")})
-	}
-	grp("logclear", "Security", []int{1102}, "")
-	return r
+	var system, application, defender, security []Evt
+	// un recorrido por registro, y los cuatro registros a la vez
+	par(
+		func() { system = evtSystemWeek(week) },
+		func() { application, _ = evtQuery("Application", xpEvents([]int{1000}, "", week), evGroupMax) },
+		func() {
+			defender, _ = evtQuery("Microsoft-Windows-Windows Defender/Operational", xpEvents([]int{1116, 1117}, "", week), 200)
+		},
+		func() { security, _ = evtQuery("Security", xpEvents([]int{1102}, "", week), evGroupMax) },
+	)
+	return GroupEvents(system, application, defender, security)
 }
 
 // ---------- inicio automático (para Cambios) ----------
@@ -499,7 +518,15 @@ func persistNative() []PersistEntry {
 			}
 		}
 	}
-	// tareas programadas que no son de Microsoft
+	run := r
+	var taskL, svcL, admL []PersistEntry
+	par(func() { taskL = persistTasks() }, func() { svcL = persistServices() }, func() { admL = localAdmins() })
+	return append(append(append(run, taskL...), svcL...), admL...)
+}
+
+// persistTasks: tareas programadas que no son de Microsoft (o que lo parecen y son raras).
+func persistTasks() []PersistEntry {
+	var r []PersistEntry
 	tasks := filepath.Join(os.Getenv("SystemRoot"), "System32", "Tasks")
 	_ = filepath.WalkDir(tasks, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -527,7 +554,12 @@ func persistNative() []PersistEntry {
 		r = append(r, PersistEntry{Kind: "task", Name: `\` + rel, Cmd: cmd})
 		return nil
 	})
-	// servicios con inicio automático
+	return r
+}
+
+// persistServices: servicios con inicio automático.
+func persistServices() []PersistEntry {
+	var r []PersistEntry
 	if m, err := mgr.Connect(); err == nil {
 		names, _ := m.ListServices()
 		for _, n := range names {
@@ -546,14 +578,72 @@ func persistNative() []PersistEntry {
 		}
 		m.Disconnect()
 	}
-	r = append(r, localAdmins()...)
 	return r
 }
 
 // ---------- Windows Update ----------
 
-func wuPending() ([]wuUpdate, error) {
-	return wuSearch("IsInstalled=0 and IsHidden=0 and Type='Software'")
+const wuPendingCriteria = "IsInstalled=0 and IsHidden=0 and Type='Software'"
+
+// wuState: la última búsqueda en los servidores de Microsoft. Solo hay una en marcha a la vez y
+// la comparten todos los que la necesitan (Actualizaciones, Amenazas en vivo…): antes cada uno
+// lanzaba la suya, Windows las ponía en cola y tardaban el doble.
+var wuState struct {
+	sync.Mutex
+	list      []wuUpdate
+	at        time.Time // cuándo terminó la última búsqueda en línea que fue bien
+	installed bool      // se ha instalado algo después
+	fl        *wuFlight
+}
+
+type wuFlight struct {
+	done chan struct{}
+	l    []wuUpdate
+	err  error
+}
+
+// wuOnline busca en los servidores de Microsoft (o espera a la búsqueda que ya esté en marcha).
+func wuOnline() ([]wuUpdate, error) {
+	wuState.Lock()
+	f := wuState.fl
+	if f == nil {
+		f = &wuFlight{done: make(chan struct{})}
+		wuState.fl = f
+		go func() {
+			f.l, f.err = wuSearch(wuPendingCriteria, true)
+			wuState.Lock()
+			wuState.fl = nil
+			if f.err == nil {
+				wuState.list, wuState.at, wuState.installed = f.l, time.Now(), false
+			}
+			wuState.Unlock()
+			close(f.done)
+		}()
+	}
+	wuState.Unlock()
+	<-f.done
+	return f.l, f.err
+}
+
+// wuRecent: lo último que se sabe si no es más viejo que maxAge.
+func wuRecent(maxAge time.Duration) ([]wuUpdate, bool) {
+	wuState.Lock()
+	defer wuState.Unlock()
+	if wuState.at.IsZero() || time.Since(wuState.at) > maxAge {
+		return nil, false
+	}
+	return wuState.list, true
+}
+
+func wuInstalledSomething() { wuState.Lock(); wuState.installed = true; wuState.Unlock() }
+
+// wuLocalEnough: ¿basta con lo que Windows tiene apuntado, sin volver a salir a Internet? Sí si
+// se acaba de buscar, o si solo se quiere comprobar qué queda tras instalar.
+func wuLocalEnough() bool {
+	wuState.Lock()
+	defer wuState.Unlock()
+	age := time.Since(wuState.at)
+	return !wuState.at.IsZero() && (age < 3*time.Minute || wuState.installed && age < 6*time.Hour)
 }
 
 // ---------- ficha del equipo (Diagnóstico y Hardware) ----------
@@ -562,67 +652,81 @@ var memTypes = map[int64]string{20: "DDR", 21: "DDR2", 24: "DDR3", 26: "DDR4", 2
 
 func hostInfoNative() map[string]any {
 	o := map[string]any{"ready": true}
-	if c, err := wmiQuery(nsCIM, "SELECT Name, MaxClockSpeed, NumberOfCores, NumberOfLogicalProcessors, L2CacheSize, L3CacheSize, VirtualizationFirmwareEnabled FROM Win32_Processor"); err == nil && len(c) > 0 {
-		var cores, threads int64
-		for _, x := range c {
-			cores += toI64(x["NumberOfCores"])
-			threads += toI64(x["NumberOfLogicalProcessors"])
-		}
-		o["cpu"] = toStr(c[0]["Name"])
-		o["baseMHz"] = float64(toI64(c[0]["MaxClockSpeed"]))
-		o["cores"], o["threads"], o["sockets"] = cores, threads, len(c)
-		o["l2"], o["l3"] = toI64(c[0]["L2CacheSize"]), toI64(c[0]["L3CacheSize"])
-		o["virt"] = toBool(c[0]["VirtualizationFirmwareEnabled"])
-	}
-	if cs, err := wmiQuery(nsCIM, "SELECT Manufacturer, Model FROM Win32_ComputerSystem"); err == nil && len(cs) > 0 {
-		o["board"] = strings.TrimSpace(toStr(cs[0]["Manufacturer"]) + " " + toStr(cs[0]["Model"]))
-	}
-	if os_, err := wmiQuery(nsCIM, "SELECT Caption, Version, LastBootUpTime FROM Win32_OperatingSystem"); err == nil && len(os_) > 0 {
-		o["os"] = toStr(os_[0]["Caption"]) + " (" + toStr(os_[0]["Version"]) + ")"
-		if t := cimTime(os_[0]["LastBootUpTime"]); !t.IsZero() {
-			o["boot"] = t.Format(time.RFC3339)
-		}
-	}
-	if pm, err := wmiQuery(nsCIM, "SELECT DeviceLocator, Capacity, ConfiguredClockSpeed, Manufacturer, PartNumber, SMBIOSMemoryType FROM Win32_PhysicalMemory"); err == nil {
-		var mods []map[string]any
-		for _, m := range pm {
-			mods = append(mods, map[string]any{"bank": toStr(m["DeviceLocator"]), "size": toI64(m["Capacity"]), "speed": toI64(m["ConfiguredClockSpeed"]), "maker": toStr(m["Manufacturer"]), "part": toStr(m["PartNumber"])})
-		}
-		o["modules"] = mods
-		if len(pm) > 0 {
-			o["memType"] = memTypes[toI64(pm[0]["SMBIOSMemoryType"])]
-			o["memSpeed"] = toI64(pm[0]["ConfiguredClockSpeed"])
-		}
-	}
-	if ma, err := wmiQuery(nsCIM, "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray"); err == nil {
-		var n int64
-		for _, a := range ma {
-			n += toI64(a["MemoryDevices"])
-		}
-		o["slots"] = n
-	}
-	if v, err := wmiQuery(nsCIM, "SELECT Name, DriverVersion FROM Win32_VideoController"); err == nil {
-		var g []map[string]any
-		for _, x := range v {
-			g = append(g, map[string]any{"name": toStr(x["Name"]), "driver": toStr(x["DriverVersion"])})
-		}
-		o["gpus"] = g
-	}
-	var disks []map[string]any
-	for _, d := range physicalDisks() {
-		disks = append(disks, map[string]any{"name": d.Name, "media": d.Media, "bus": d.Bus, "health": d.Health, "size": d.Size})
-	}
-	o["disks"] = disks
-	if n, err := wmiQuery(nsStdCIM, "SELECT Name, InterfaceDescription, Speed, MediaConnectState, HardwareInterface FROM MSFT_NetAdapter"); err == nil {
-		var l []map[string]any
-		for _, x := range n {
-			if !toBool(x["HardwareInterface"]) || toI64(x["MediaConnectState"]) != 1 {
-				continue
+	var mu sync.Mutex
+	set := func(k string, v any) { mu.Lock(); o[k] = v; mu.Unlock() }
+	par(func() {
+		if c, err := wmiQuery(nsCIM, "SELECT Name, MaxClockSpeed, NumberOfCores, NumberOfLogicalProcessors, L2CacheSize, L3CacheSize, VirtualizationFirmwareEnabled FROM Win32_Processor"); err == nil && len(c) > 0 {
+			var cores, threads int64
+			for _, x := range c {
+				cores += toI64(x["NumberOfCores"])
+				threads += toI64(x["NumberOfLogicalProcessors"])
 			}
-			l = append(l, map[string]any{"name": toStr(x["Name"]), "desc": toStr(x["InterfaceDescription"]), "speed": linkSpeed(toI64(x["Speed"]))})
+			set("cpu", toStr(c[0]["Name"]))
+			set("baseMHz", float64(toI64(c[0]["MaxClockSpeed"])))
+			set("cores", cores)
+			set("threads", threads)
+			set("sockets", len(c))
+			set("l2", toI64(c[0]["L2CacheSize"]))
+			set("l3", toI64(c[0]["L3CacheSize"]))
+			set("virt", toBool(c[0]["VirtualizationFirmwareEnabled"]))
 		}
-		o["nics"] = l
-	}
+	}, func() {
+		if cs, err := wmiQuery(nsCIM, "SELECT Manufacturer, Model FROM Win32_ComputerSystem"); err == nil && len(cs) > 0 {
+			set("board", strings.TrimSpace(toStr(cs[0]["Manufacturer"])+" "+toStr(cs[0]["Model"])))
+		}
+	}, func() {
+		if os_, err := wmiQuery(nsCIM, "SELECT Caption, Version, LastBootUpTime FROM Win32_OperatingSystem"); err == nil && len(os_) > 0 {
+			set("os", toStr(os_[0]["Caption"])+" ("+toStr(os_[0]["Version"])+")")
+			if t := cimTime(os_[0]["LastBootUpTime"]); !t.IsZero() {
+				set("boot", t.Format(time.RFC3339))
+			}
+		}
+	}, func() {
+		if pm, err := wmiQuery(nsCIM, "SELECT DeviceLocator, Capacity, ConfiguredClockSpeed, Manufacturer, PartNumber, SMBIOSMemoryType FROM Win32_PhysicalMemory"); err == nil {
+			var mods []map[string]any
+			for _, m := range pm {
+				mods = append(mods, map[string]any{"bank": toStr(m["DeviceLocator"]), "size": toI64(m["Capacity"]), "speed": toI64(m["ConfiguredClockSpeed"]), "maker": toStr(m["Manufacturer"]), "part": toStr(m["PartNumber"])})
+			}
+			set("modules", mods)
+			if len(pm) > 0 {
+				set("memType", memTypes[toI64(pm[0]["SMBIOSMemoryType"])])
+				set("memSpeed", toI64(pm[0]["ConfiguredClockSpeed"]))
+			}
+		}
+	}, func() {
+		if ma, err := wmiQuery(nsCIM, "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray"); err == nil {
+			var n int64
+			for _, a := range ma {
+				n += toI64(a["MemoryDevices"])
+			}
+			set("slots", n)
+		}
+	}, func() {
+		if v, err := wmiQuery(nsCIM, "SELECT Name, DriverVersion FROM Win32_VideoController"); err == nil {
+			var g []map[string]any
+			for _, x := range v {
+				g = append(g, map[string]any{"name": toStr(x["Name"]), "driver": toStr(x["DriverVersion"])})
+			}
+			set("gpus", g)
+		}
+	}, func() {
+		var disks []map[string]any
+		for _, d := range physicalDisks() {
+			disks = append(disks, map[string]any{"name": d.Name, "media": d.Media, "bus": d.Bus, "health": d.Health, "size": d.Size})
+		}
+		set("disks", disks)
+	}, func() {
+		if n, err := wmiQuery(nsStdCIM, "SELECT Name, InterfaceDescription, Speed, MediaConnectState, HardwareInterface FROM MSFT_NetAdapter"); err == nil {
+			var l []map[string]any
+			for _, x := range n {
+				if !toBool(x["HardwareInterface"]) || toI64(x["MediaConnectState"]) != 1 {
+					continue
+				}
+				l = append(l, map[string]any{"name": toStr(x["Name"]), "desc": toStr(x["InterfaceDescription"]), "speed": linkSpeed(toI64(x["Speed"]))})
+			}
+			set("nics", l)
+		}
+	})
 	return o
 }
 

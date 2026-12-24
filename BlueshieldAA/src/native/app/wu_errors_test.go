@@ -21,3 +21,15 @@ func TestWuErrText(t *testing.T) {
 		t.Errorf("%x", uint32(h))
 	}
 }
+
+func TestIsDefenderSig(t *testing.T) {
+	if !isDefenderSig("Actualización de inteligencia de seguridad para Microsoft Defender Antivirus - KB2267602 (versión 1.467.109.0)", "") {
+		t.Error("firmas en español")
+	}
+	if !isDefenderSig("Security Intelligence Update for Microsoft Defender Antivirus - KB2267602", "2267602") {
+		t.Error("firmas en inglés")
+	}
+	if isDefenderSig("Actualización de Windows Security platform: KB5007651", "5007651") || isDefenderSig("2026-12 Actualización de seguridad (KB5143579)", "5143579") {
+		t.Error("no son firmas")
+	}
+}

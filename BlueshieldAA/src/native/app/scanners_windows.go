@@ -30,7 +30,7 @@ func getKEV() []KEVEntry {
 	// el catálogo de «Amenazas en vivo» si ya está descargado; si no, CISA o su espejo en GitHub
 	thr.Lock()
 	thrLoad()
-	if len(thr.feed.List) > 0 && time.Since(thr.fetched) < 12*time.Hour {
+	if len(thr.feed.List) > 0 { // lo guardado vale: «Amenazas en vivo» lo pone al día por su cuenta
 		kevCache.l, kevCache.when = thr.feed.List, time.Now()
 	}
 	thr.Unlock()
@@ -116,89 +116,151 @@ func registerScanners(e *Engine) {
 	e.AddScanner(Scanner{Name: "limpieza", Cmd: "Midiendo carpetas temporales, cachés, papeleras y descargas de Windows Update", Cats: []string{"Limpieza"}, Order: 7, Run: func(e *Engine) ([]*Item, error) {
 		return BuildJunk(MeasureJunk()), nil
 	}})
-	e.AddScanner(Scanner{Name: "programas", Cmd: "winget upgrade --include-unknown --accept-source-agreements", Cats: []string{"Programas"}, Order: 8, Slow: true, Run: func(e *Engine) ([]*Item, error) {
+	e.AddScanner(Scanner{Name: "programas", Cmd: "winget upgrade --source winget --include-unknown (y Microsoft Store aparte)", Cats: []string{"Programas"}, Order: 8, Slow: true, Cap: 25 * time.Second, Run: func(e *Engine) ([]*Item, error) {
 		wg := wingetPath()
 		if wg == "" {
 			return []*Item{{ID: "w:nowinget", Category: "Programas", Name: "Instalador de aplicaciones (winget)", Status: "Revisar", Action: "open", Arg: "ms-windows-store://pdp/?productid=9NBLGGH4NNS1",
 				Detail: "No se encuentra winget, que es lo que se usa para actualizar los programas. Instala o actualiza «Instalador de aplicaciones» desde Microsoft Store."}}, nil
 		}
-		out, _, err := runExe(6*time.Minute, wg, "upgrade", "--include-unknown", "--accept-source-agreements", "--disable-interactivity")
-		if err != nil {
-			return nil, err
-		}
-		pk := ParseWingetTable(out)
-		return BuildPrograms(pk, getKEV()), nil
+		return scanPrograms(e, wg)
 	}})
-	e.AddScanner(Scanner{Name: "Windows Update", Cmd: "Agente de Windows Update: buscando actualizaciones pendientes", Cats: []string{"Windows"}, Order: 9, Slow: true, Run: func(e *Engine) ([]*Item, error) {
+	e.AddScanner(Scanner{Name: "Windows Update", Cmd: "Agente de Windows Update: buscando actualizaciones pendientes", Cats: []string{"Windows"}, Order: 9, Slow: true, Cap: 12 * time.Second, Run: func(e *Engine) ([]*Item, error) {
 		wantWU := true
 		e.St.WithCfg(func(c *Config) { wantWU = c.Settings.WU })
 		if !wantWU {
 			return nil, nil
 		}
-		items, err := wuScanCapped(e)
-		var waiting bool
-		items, waiting = wuApplyDone(e, items)
-		if err == nil && (wuRebootPending() || waiting) {
-			items = append([]*Item{wuRebootItem()}, items...)
-		}
-		return items, err
+		return wuScan(e)
 	}})
 }
 
-// Windows Update a veces tarda muchos minutos en contestar (sobre todo si está preparando algo
-// por su cuenta). La búsqueda no espera más de 75 s: si no ha terminado, se dejan los resultados
-// anteriores y los nuevos aparecen solos cuando Windows conteste.
-var wuRun struct {
+// wuScan: primero lo que Windows ya tiene apuntado (un par de segundos y se enseña ya) y luego
+// la búsqueda de verdad en los servidores de Microsoft, que puede tardar minutos: el análisis no
+// la espera, y lo nuevo aparece solo cuando contesta.
+func wuScan(e *Engine) ([]*Item, error) {
+	build := func(l []wuUpdate) []*Item {
+		items, waiting := wuApplyDone(e, wuItems(l))
+		if wuRebootPending() || waiting {
+			items = append([]*Item{wuRebootItem()}, items...)
+		}
+		return items
+	}
+	t0 := time.Now()
+	enough := wuLocalEnough()
+	local, lerr := wuSearch(wuPendingCriteria, false)
+	if lerr == nil {
+		e.Timing("comprobación", "Windows Update (lo apuntado)", time.Since(t0), "")
+		if enough {
+			return build(local), nil
+		}
+		if len(local) > 0 {
+			e.publish([]string{"Windows"}, build(local))
+		}
+	}
+	l, err := wuOnline()
+	if err != nil {
+		if lerr == nil {
+			e.Log("info", "Windows Update no ha podido consultar a Microsoft (%s): se enseña lo que Windows tenía apuntado.", wuErr("búsqueda", err).Error())
+			return build(local), nil
+		}
+		return nil, wuErr("no se ha podido buscar", err)
+	}
+	return build(l), nil
+}
+
+// ---------- programas (winget) ----------
+
+// Actualizaciones ya instaladas que esperan a que se cierre el programa (id de winget → versión).
+var deferredUpd struct {
 	sync.Mutex
-	ch chan wuResult
+	m map[string]string
 }
 
-type wuResult struct {
-	l   []wuUpdate
-	err error
-}
-
-func wuScanCapped(e *Engine) ([]*Item, error) {
-	wuRun.Lock()
-	ch := wuRun.ch
-	if ch == nil { // no hay ninguna búsqueda de Windows Update en marcha: se lanza una
-		ch = make(chan wuResult, 1)
-		wuRun.ch = ch
-		go func() {
-			t0 := time.Now()
-			l, err := wuPending()
-			wuRun.Lock()
-			wuRun.ch = nil
-			wuRun.Unlock()
-			r := wuResult{l, err}
-			select {
-			case ch <- r: // alguien la está esperando
-			default: // ya nadie espera: se colocan los resultados directamente
-				if err == nil {
-					e.replaceCats([]string{"Windows"}, wuItems(l))
-					e.St.SaveItems(e.Items())
-					e.Log("ok", "✔ Windows Update terminó de buscar en segundo plano (%.0f s): %d pendiente(s).", time.Since(t0).Seconds(), len(l))
-				}
-			}
-		}()
+func deferUpdate(id, version string) {
+	deferredUpd.Lock()
+	if deferredUpd.m == nil {
+		deferredUpd.m = map[string]string{}
 	}
-	wuRun.Unlock()
+	deferredUpd.m[id] = version
+	deferredUpd.Unlock()
+}
+
+func wingetUpgrades(wg, source string, wait time.Duration) ([]WingetPkg, int, error) {
+	args := []string{"upgrade", "--include-unknown", "--accept-source-agreements", "--disable-interactivity"}
+	if source != "" {
+		args = append(args, "--source", source)
+	}
+	out, code, err := runExe(wait, wg, args...)
+	if err != nil {
+		return nil, code, err
+	}
+	if source == "" {
+		return ParseWingetTable(out), code, nil
+	}
+	return ParseWingetUpgrade(out, source), code, nil
+}
+
+// wingetExtras: lo que ofrecen los demás orígenes (Microsoft Store y los que haya añadido el usuario).
+func wingetExtras(wg string) []WingetPkg {
+	src := []string{"msstore"}
+	if out, code, err := runExe(30*time.Second, wg, "source", "list", "--disable-interactivity"); err == nil && code == 0 {
+		if l := ParseWingetSources(out); len(l) > 0 {
+			src = l
+		}
+	}
+	var all []WingetPkg
+	for _, s := range src {
+		if strings.EqualFold(s, "winget") {
+			continue
+		}
+		if l, _, err := wingetUpgrades(wg, s, 150*time.Second); err == nil {
+			all = MergePkgs(all, l)
+		}
+	}
+	return all
+}
+
+func scanPrograms(e *Engine, wg string) ([]*Item, error) {
+	go getKEV() // que esté listo para cuando conteste winget
+	extras := make(chan []WingetPkg, 1)
+	go func() { extras <- wingetExtras(wg) }()
+	build := func(pk []WingetPkg) []*Item {
+		l := BuildPrograms(pk, getKEV())
+		deferredUpd.Lock()
+		MarkDeferred(l, deferredUpd.m)
+		deferredUpd.Unlock()
+		return l
+	}
+	t0 := time.Now()
+	pk, code, err := wingetUpgrades(wg, "winget", 6*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	if len(pk) == 0 && !wingetEmpty(code) { // sin el origen «winget» (o uno con otro nombre): como siempre, a todos a la vez
+		if pk, _, err = wingetUpgrades(wg, "", 6*time.Minute); err != nil {
+			return nil, err
+		}
+		return build(pk), nil
+	}
+	e.Timing("comprobación", "programas (catálogo winget)", time.Since(t0), "")
 	select {
-	case r := <-ch:
-		if r.err != nil {
-			return nil, r.err
-		}
-		return wuItems(r.l), nil
-	case <-time.After(75 * time.Second):
-		e.Log("info", "Windows Update está tardando en contestar; se deja buscando en segundo plano y lo nuevo aparecerá solo.")
-		var keep []*Item
-		for _, it := range e.Items() {
-			if it.Category == "Windows" && it.ID != "wu:reboot" {
-				keep = append(keep, it)
-			}
-		}
-		return keep, nil
+	case x := <-extras:
+		return build(MergePkgs(pk, x)), nil
+	default:
 	}
+	// Microsoft Store sigue buscando: se enseña ya lo de winget, conservando lo que se supiera de ella
+	now := build(pk)
+	have := map[string]bool{}
+	for _, it := range now {
+		have[it.ID] = true
+	}
+	for _, it := range e.Items() {
+		if it.Category == "Programas" && isStoreID(it.Arg) && !have[it.ID] {
+			now = append(now, it)
+		}
+	}
+	e.publish([]string{"Programas"}, now)
+	return build(MergePkgs(pk, <-extras)), nil
 }
 
 func wuItems(l []wuUpdate) []*Item {
@@ -210,6 +272,10 @@ func wuItems(l []wuUpdate) []*Item {
 		}
 		it := &Item{ID: "wu:" + u.ID, Category: "Windows", Name: u.T, Status: st, Action: "winupdate", Arg: u.ID, Reboot: u.Reboot, Available: ternary(u.KB != "", "KB"+u.KB, "-"),
 			Detail: "Actualización de Windows pendiente" + ternary(u.Cat != "", " ("+u.Cat+")", "") + "." + ternary(u.Sev != "", " Gravedad según Microsoft: "+sevES(u.Sev)+".", "") + ternary(u.Reboot, " Necesita reiniciar.", "")}
+		if isDefenderSig(u.T, u.KB) {
+			// las firmas del antivirus se bajan con el propio Defender: segundos, no minutos
+			it.Action = "defsig"
+		}
 		items = append(items, it)
 	}
 	return items
@@ -251,7 +317,11 @@ func wuDoneLoad(e *Engine) wuDone {
 	return d
 }
 
+var wuDoneMu sync.Mutex // las firmas y Windows Update pueden terminar a la vez
+
 func wuDoneMark(e *Engine, id string) {
+	wuDoneMu.Lock()
+	defer wuDoneMu.Unlock()
 	d := wuDoneLoad(e)
 	d.IDs[id] = true
 	_ = writeJSON(filepath.Join(e.St.Dir, "wu-instaladas.json"), d)

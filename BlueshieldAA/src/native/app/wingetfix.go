@@ -12,13 +12,16 @@ import (
 var reInstallerCode = regexp.MustCompile(`(?i)(?:código de salida|exit code)\s*:?\s*(-?\d+)`)
 
 type WingetResult struct {
-	OK       bool   // instalado
-	Reboot   bool   // necesita reiniciar
-	Retry    bool   // merece la pena reintentar en un rato (otra instalación en curso)
-	InUse    bool   // el programa (o un archivo suyo) está en uso
-	Message  string // explicación para el usuario
-	Code     int    // código de winget
-	InstCode int    // código del instalador (si lo dice)
+	OK     bool // instalado
+	Reboot bool // necesita reiniciar
+	Retry  bool // merece la pena reintentar en un rato (otra instalación en curso)
+	InUse  bool // el programa (o un archivo suyo) está en uso
+	// AppRestart: ya está instalado, pero Windows no cambia a la versión nueva hasta que se cierre
+	// el programa y se vuelva a abrir (pasa con los empaquetados: ChatGPT, Outlook nuevo…).
+	AppRestart bool
+	Message    string // explicación para el usuario
+	Code       int    // código de winget
+	InstCode   int    // código del instalador (si lo dice)
 }
 
 // InterpretWinget decide si winget instaló, y si no, por qué, sin fiarse de palabras sueltas.
@@ -32,6 +35,7 @@ func InterpretWinget(out string, code int) WingetResult {
 	switch {
 	case code == 0 && r.InstCode <= 0 && !strings.Contains(lo, "error del instalador") && !strings.Contains(lo, "installer failed"):
 		r.OK = true
+		r.AppRestart = hasAny(lo, "restart the application to complete", "reinicie la aplicación para completar", "reinicia la aplicación para completar")
 		return r
 	case uc == 0x8A150109 || uc == 0x8A15010A || uc == 0x8A15010B || r.InstCode == 3010 || r.InstCode == 1641:
 		r.OK, r.Reboot = true, true
@@ -41,7 +45,7 @@ func InterpretWinget(out string, code int) WingetResult {
 	switch {
 	case uc == 0x8A15002B || strings.Contains(lo, "no applicable upgrade") || strings.Contains(lo, "no se encontró ninguna actualización disponible"):
 		r.Message = "winget no encuentra una versión nueva aplicable a este equipo (puede que ya esté al día o que el paquete no permita actualizar)."
-	case uc == 0x8A150101 || uc == 0x8A150111 || uc == 0x8A150103 || r.InstCode == 1601:
+	case uc == 0x8A150101 || uc == 0x8A150111 || uc == 0x8A150103 || r.InstCode == 1601 || uc == 0x80073D02 || strings.Contains(lo, "0x80073d02"):
 		r.InUse = true
 		r.Message = "El programa o alguno de sus archivos está en uso. Ciérralo y vuelve a intentarlo."
 	case uc == 0x8A150102 || r.InstCode == 1618:

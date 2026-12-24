@@ -14,8 +14,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var pSetProcessInformation = kernel32.NewProc("SetProcessInformation")
-
 type bgJob struct {
 	h     windows.Handle
 	start time.Time
@@ -66,10 +64,10 @@ func (j *bgJob) lower(pid uint32, ph windows.Handle) {
 	}
 	j.seen[pid] = true
 	j.mu.Unlock()
-	io := uint32(1) // IoPriorityLow
-	_ = windows.NtSetInformationProcess(ph, windows.ProcessIoPriority, unsafe.Pointer(&io), 4)
-	mem := uint32(3) // MEMORY_PRIORITY_MEDIUM (lo normal es 5)
-	pSetProcessInformation.Call(uintptr(ph), 0 /* ProcessMemoryPriority */, uintptr(unsafe.Pointer(&mem)), 4)
+	// 5.3.1: el disco y la memoria se quedan con prioridad NORMAL. Con prioridad baja de disco el
+	// instalador esperaba a todo lo demás (Defender analiza cada archivo que se escribe a
+	// prioridad normal) y una actualización de 1 minuto tardaba 5. La CPU sigue por debajo de lo
+	// normal: el PC no se nota más lento mientras actualiza.
 	_ = windows.SetPriorityClass(ph, windows.BELOW_NORMAL_PRIORITY_CLASS)
 }
 

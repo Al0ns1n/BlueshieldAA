@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -25,22 +26,17 @@ func isStoreID(id string) bool {
 	return id[0] == '9' || id[0] == 'X' || id[0] == 'x'
 }
 
-// updatedNow mira si la versión instalada ya es la nueva.
-func updatedNow(wg string, it *Item, from string) (string, bool) {
-	if v := quickVersion(it); v != "" && versionIsNew(v, it, from) {
+// updatedNow mira si la versión instalada ya es la nueva. full: si el registro no lo sabe, se
+// pregunta a winget (varios segundos).
+func updatedNow(wg string, it *Item, msix *MsixPkg, from string, full bool) (string, bool) {
+	if v := regVersion(it, msix); v != "" && versionIsNew(v, it, from) {
 		return v, true
 	}
-	v := installedVersion(wg, it.Arg)
-	if v == "" {
+	if !full {
 		return "", false
 	}
-	if it.Available != "" && it.Available != "-" && CompareVersions(v, it.Available) >= 0 {
-		return v, true
-	}
-	if from != "" && from != "-" && !strings.ContainsAny(from, "<>") && CompareVersions(v, from) > 0 {
-		return v, true
-	}
-	return v, false
+	v := installedVersion(wg, it.Arg)
+	return v, v != "" && versionIsNew(v, it, from)
 }
 
 func versionIsNew(v string, it *Item, from string) bool {
@@ -50,19 +46,74 @@ func versionIsNew(v string, it *Item, from string) bool {
 	return from != "" && from != "-" && !strings.ContainsAny(from, "<>") && CompareVersions(v, from) > 0
 }
 
-func waitUpdated(e *Engine, wg string, it *Item, from string, wait time.Duration) (string, bool) {
+// waitUpdated espera a que otro (la Tienda, el actualizador del fabricante…) actualice el
+// programa. El registro se mira cada 2 s (no cuesta nada) y winget, cada 30 s.
+func waitUpdated(e Con, wg string, it *Item, msix *MsixPkg, from string, wait time.Duration) (string, bool) {
 	end := time.Now().Add(wait)
-	for {
-		if v, ok := updatedNow(wg, it, from); ok {
+	for i := 0; ; i++ {
+		if v, ok := updatedNow(wg, it, msix, from, i%15 == 0); ok {
 			return v, true
 		}
 		if time.Now().After(end) {
 			return "", false
 		}
-		left := int(time.Until(end).Seconds())
-		e.SetSub(fmt.Sprintf("Esperando a que %s se actualice (%d s)", it.Name, left), -1)
-		time.Sleep(15 * time.Second)
+		e.SetSub(fmt.Sprintf("Esperando a que %s se actualice (%d s)", it.Name, int(time.Until(end).Seconds())), -1)
+		time.Sleep(2 * time.Second)
 	}
+}
+
+// watchUpdated: lo mismo pero por detrás, sin hacer esperar a nadie. Si el programa se actualiza
+// en los próximos minutos, se pone al día en la lista.
+func watchUpdated(e *Engine, it *Item, msix *MsixPkg, from string) {
+	c := *it
+	go func() {
+		defer func() { _ = recover() }()
+		for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(5 * time.Second) {
+			v, ok := updatedNow("", &c, msix, from, false)
+			if !ok {
+				continue
+			}
+			e.mu.Lock()
+			if cur := e.find(c.ID); cur != nil && cur.Status != "Actualizado" {
+				cur.Status, cur.Current, cur.Checked = "Actualizado", v, false
+				e.ver++
+			}
+			e.mu.Unlock()
+			e.Log("ok", "✔ %s ya está actualizado (%s)", c.Name, v)
+			return
+		}
+	}()
+}
+
+// msixPackages: los programas empaquetados que tiene instalados el usuario, leídos del registro.
+func msixPackages() []MsixPkg {
+	sid := desktopUserSID()
+	if sid == "" {
+		return nil
+	}
+	k, err := registry.OpenKey(registry.USERS, sid+`\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return nil
+	}
+	defer k.Close()
+	subs, _ := k.ReadSubKeyNames(0)
+	var l []MsixPkg
+	for _, full := range subs {
+		if strings.Contains(full, "_neutral_~_") || strings.Contains(full, "_neutral_split") {
+			continue
+		}
+		n, v, pub := StoreAppName(full)
+		if v == "" {
+			continue
+		}
+		p := MsixPkg{Name: n, Version: v, Publisher: pub}
+		if sk, err := registry.OpenKey(k, full, registry.QUERY_VALUE); err == nil {
+			p.Root, _, _ = sk.GetStringValue("PackageRootFolder")
+			sk.Close()
+		}
+		l = append(l, p)
+	}
+	return l
 }
 
 // appInfoFor: icono registrado y carpeta de instalación del programa.
@@ -318,7 +369,7 @@ func openAsUser(p string) error {
 }
 
 // planB intenta otras vías cuando winget no ha podido. Devuelve el estado final y si ha servido.
-func planB(e *Engine, it *Item, wg string, res WingetResult, running, from string) (string, bool) {
+func planB(e *Task, it *Item, wg string, msix *MsixPkg, res WingetResult, running, from string) (string, bool) {
 	if HopelessFail(res) {
 		e.Log("warn", "Ninguna otra vía lo arregla ahora mismo (%s). Vuelve a intentarlo cuando se solucione.", res.Message)
 		return "", false
@@ -338,7 +389,7 @@ func planB(e *Engine, it *Item, wg string, res WingetResult, running, from strin
 			it.Reboot = true
 			return "Pendiente", true
 		}
-		if v, ok := updatedNow(wg, it, from); ok {
+		if v, ok := updatedNow(wg, it, msix, from, true); ok {
 			it.Current = v
 			e.Out("Versión instalada ahora: " + v)
 			return "Actualizado", true
@@ -367,7 +418,7 @@ func planB(e *Engine, it *Item, wg string, res WingetResult, running, from strin
 			}
 		}
 	}
-	exe := appExeFor(e, it.Name, running)
+	exe := appExeFor(e.Engine, it.Name, running)
 	store := isStoreID(it.Arg)
 	pasos := []paso{
 		{"Instalar la última versión encima de la actual", !store && !BadDownload(res), "usa la misma descarga que ha fallado", func() (string, bool) {
@@ -376,7 +427,7 @@ func planB(e *Engine, it *Item, wg string, res WingetResult, running, from strin
 		}},
 		{"Microsoft Store: Descargas y actualizaciones", store, "no es de Microsoft Store", func() (string, bool) {
 			openURLAsUser("ms-windows-store://downloadsandupdates")
-			if v, ok := waitUpdated(e, wg, it, from, 2*time.Minute); ok {
+			if v, ok := waitUpdated(e, wg, it, msix, from, 90*time.Second); ok {
 				it.Current = v
 				return "Actualizado", true
 			}
@@ -386,7 +437,7 @@ func planB(e *Engine, it *Item, wg string, res WingetResult, running, from strin
 			e.Cmd("%s %s", filepath.Base(vendor), strings.Join(vendorU.Args, " "))
 			e.SetSub("Actualizando con "+vendorU.Name, -1)
 			_, _, _ = runExe(10*time.Minute, vendor, vendorU.Args...)
-			if v, ok := waitUpdated(e, wg, it, from, 2*time.Minute); ok {
+			if v, ok := waitUpdated(e, wg, it, msix, from, 90*time.Second); ok {
 				it.Current = v
 				return "Actualizado", true
 			}
@@ -402,10 +453,8 @@ func planB(e *Engine, it *Item, wg string, res WingetResult, running, from strin
 				return "", false
 			}
 			e.Log("info", "Si no se actualiza solo, búscalo en su menú (Ayuda → Buscar actualizaciones).")
-			if v, ok := waitUpdated(e, wg, it, from, 2*time.Minute); ok {
-				it.Current = v
-				return "Actualizado", true
-			}
+			// no se hace esperar a nadie: si se actualiza en los próximos minutos, la lista se entera sola
+			watchUpdated(e.Engine, it, msix, from)
 			return "Abierto", true
 		}},
 	}
@@ -490,7 +539,7 @@ func servicesOf(l []procInfo) []string {
 }
 
 // stopServices para los servicios y devuelve los que estaban en marcha (para volver a arrancarlos).
-func stopAppServices(e *Engine, names []string) []string {
+func stopAppServices(e Con, names []string) []string {
 	m, err := mgr.Connect()
 	if err != nil {
 		return nil
@@ -517,7 +566,7 @@ func stopAppServices(e *Engine, names []string) []string {
 	return stopped
 }
 
-func startAppServices(e *Engine, names []string) {
+func startAppServices(e Con, names []string) {
 	m, err := mgr.Connect()
 	if err != nil {
 		return

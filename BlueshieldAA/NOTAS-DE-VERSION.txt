@@ -1,6 +1,56 @@
 BlueShieldAA - notas de versión
 ================================
 
+5.4.0 (24/12/2026) - Todo lo que puede ir a la vez, va a la vez
+---------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Actualizaciones
+- Los programas se actualizan de 3 en 3 (más Windows Update y las firmas del antivirus, también a
+  la vez). Las descargas van en paralelo; la parte de instalar la pone en cola el propio winget,
+  así que dos instaladores nunca se pisan.
+- ChatGPT, Outlook nuevo y demás programas «empaquetados»: si estaban abiertos, la versión nueva
+  quedaba instalada a falta de cerrarlos, pero BlueShieldAA lo daba por fallido y la descargaba
+  otras dos veces. Ahora sale «Pendiente» con el botón «Cerrar y aplicar».
+- Si un programa no se deja actualizar, sus otras vías se prueban al final: ya no hace esperar a
+  los demás. Y abrirlo para que se actualice solo ya no para nada: se vigila por detrás.
+- La versión instalada se comprueba en el registro (milisegundos), también la de los empaquetados;
+  a winget solo se le pregunta si hace falta.
+- La ventana de progreso enseña cada actualización con su propia barra.
+Buscar y analizar
+- Los programas salen en cuanto contesta el catálogo de winget. Microsoft Store, que es lo lento,
+  se consulta aparte y se suma después.
+- Windows Update: se enseña al momento lo que Windows ya tenía apuntado y la búsqueda en los
+  servidores de Microsoft sigue por detrás. Antes se lanzaban dos búsquedas a la vez (una para
+  Actualizaciones y otra para Amenazas en vivo) y Windows las ponía en cola.
+- El análisis ya no se queda esperando a una comprobación lenta: termina, y lo que falte aparece
+  solo. Hasta 6 comprobaciones a la vez (antes, 2).
+- Visor de eventos: el registro «Sistema» se lee una vez en lugar de ocho.
+- Seguridad, hardware y ficha del equipo preguntan a Windows todo a la vez. La consulta más lenta
+  (características opcionales) se guarda un día, y si alguna se cuelga se abandona a los 20 s.
+- Analizar un archivo: Defender empieza ya, mientras se hace el resto.
+Disco
+- Medir carpetas y limpiar van por varias ramas a la vez, y el explorador de espacio deja de
+  quedarse corto de memoria en discos con muchos archivos.
+Instalador
+- Solo llama al programador de tareas si hay tareas antiguas que quitar: instala antes.
+Nuevo: tiempos.txt, en la carpeta de datos, apunta cuánto tarda cada cosa (solo nombres y
+segundos, no sale del equipo). Si algo sigue lento, ahí se ve qué es.
+
+5.3.1 (21/12/2026) - Actualizaciones mucho más rápidas
+------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+- Los instaladores tenían el disco con prioridad baja (desde la 4.9.1): como Defender analiza
+  cada archivo que se instala con prioridad normal, el instalador se quedaba esperando. Ahora el
+  disco va con prioridad normal; solo la CPU sigue algo por debajo para que el PC no se note lento.
+- Windows Update de una vez: antes, por cada actualización se buscaba en los servidores de
+  Microsoft, se descargaba y se instalaba por separado. Ahora es una sola búsqueda (primero en lo
+  que Windows ya tiene apuntado, que es instantáneo), una sola descarga y una sola instalación
+  para todas.
+- Windows Update y los programas (winget) van a la vez, en paralelo, en vez de uno detrás de otro.
+- Las firmas del antivirus (la «Actualización de inteligencia de seguridad» de Defender de cada
+  día) se bajan con el propio Defender, en segundos, en vez de por Windows Update. Si fallara, se
+  hace por Windows Update como antes.
+
 5.3.0 (21/12/2026) - Visor de eventos en directo, cortafuegos con listas de malware y explorador nuevo
 -----------------------------------------------------------------------------------------------------
 NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.

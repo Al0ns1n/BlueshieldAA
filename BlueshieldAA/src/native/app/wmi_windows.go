@@ -89,7 +89,26 @@ func getObj(d *ole.IDispatch, name string, params ...any) (*ole.IDispatch, error
 type WMIRow map[string]any
 
 // wmiQuery: SELECT … de WMI en el espacio de nombres indicado (p. ej. root\cimv2).
+// Hay clases de WMI que en algunos equipos se quedan colgadas minutos: no se espera más de 20 s
+// (la consulta abandonada termina sola por detrás y no bloquea a nadie).
 func wmiQuery(ns, wql string) ([]WMIRow, error) {
+	type res struct {
+		rows []WMIRow
+		err  error
+	}
+	ch := make(chan res, 1)
+	go func() { r, err := wmiQueryRaw(ns, wql); ch <- res{r, err} }()
+	tm := time.NewTimer(20 * time.Second)
+	defer tm.Stop()
+	select {
+	case r := <-ch:
+		return r.rows, r.err
+	case <-tm.C:
+		return nil, errors.New("Windows no contesta a esta consulta (más de 20 s)")
+	}
+}
+
+func wmiQueryRaw(ns, wql string) ([]WMIRow, error) {
 	var rows []WMIRow
 	err := comDo(func() error {
 		loc, err := comObject("WbemScripting.SWbemLocator")
@@ -319,7 +338,9 @@ type wuUpdate struct {
 	Cat    string
 }
 
-func wuSearch(criteria string) ([]wuUpdate, error) {
+// wuSearch busca actualizaciones. online=false: solo en lo que Windows ya tiene apuntado de su
+// última búsqueda (un par de segundos, sin Internet).
+func wuSearch(criteria string, online bool) ([]wuUpdate, error) {
 	var out []wuUpdate
 	err := comDo(func() error {
 		sess, err := comObject("Microsoft.Update.Session")
@@ -333,6 +354,9 @@ func wuSearch(criteria string) ([]wuUpdate, error) {
 		}
 		searcher := sv.ToIDispatch()
 		defer searcher.Release()
+		if _, err := oleutil.PutProperty(searcher, "Online", online); err != nil && !online {
+			return err // sin esto saldría a Internet: mejor que lo sepa quien llama
+		}
 		rv, err := oleutil.CallMethod(searcher, "Search", criteria)
 		if err != nil {
 			return err
@@ -406,20 +430,60 @@ func wuErr(stage string, err error) error {
 
 // wuInstall descarga e instala una actualización con el propio agente de Windows Update.
 // Espera si Windows está instalando otra cosa, comprueba la descarga y explica el error real.
-func wuInstall(e *Engine, updateID string) (reboot bool, err error) {
-	for try := 1; try <= 3; try++ {
-		var retry bool
-		reboot, retry, err = wuInstallOnce(e, updateID)
-		if err == nil || !retry {
-			return
-		}
-		e.Out(fmt.Sprintf("%v. Se vuelve a intentar en 20 s (intento %d de 3)…", err, try+1))
-		time.Sleep(20 * time.Second)
-	}
-	return
+func wuInstall(e Con, updateID string) (reboot bool, err error) {
+	r := wuInstallMany(e, []string{updateID})
+	o := r[updateID]
+	return o.Reboot, o.Err
 }
 
-func wuInstallOnce(e *Engine, updateID string) (reboot, retry bool, err error) {
+// WUOutcome: cómo ha ido una actualización dentro de una tanda.
+type WUOutcome struct {
+	Reboot bool
+	Err    error
+}
+
+// wuInstallMany instala varias actualizaciones de Windows DE UNA VEZ: una sola búsqueda (primero
+// en lo que Windows ya tiene apuntado, que es instantáneo), una sola descarga y una sola
+// instalación. Antes se hacía todo por cada actualización.
+func wuInstallMany(e Con, ids []string) map[string]WUOutcome {
+	out := map[string]WUOutcome{}
+	pending := append([]string(nil), ids...)
+	for try := 1; try <= 3 && len(pending) > 0; try++ {
+		res, retry, err := wuInstallBatchOnce(e, pending)
+		var again []string
+		for _, id := range pending {
+			o, ok := res[id]
+			if !ok {
+				o = WUOutcome{Err: err}
+				if o.Err == nil {
+					o.Err = errors.New("Windows Update no ha devuelto resultado para esta actualización")
+				}
+			}
+			out[id] = o
+			if o.Err != nil && retry && !errors.Is(o.Err, errWUReboot) {
+				again = append(again, id)
+			}
+		}
+		if len(again) == 0 || try == 3 {
+			break
+		}
+		e.Out(fmt.Sprintf("Windows Update: %d sin terminar; se vuelve a intentar en 20 s (intento %d de 3)…", len(again), try+1))
+		time.Sleep(20 * time.Second)
+		pending = again
+	}
+	return out
+}
+
+func wuCriteria(ids []string) string {
+	var c []string
+	for _, id := range ids {
+		c = append(c, "UpdateID='"+strings.ReplaceAll(id, "'", "")+"'")
+	}
+	return strings.Join(c, " or ")
+}
+
+func wuInstallBatchOnce(e Con, ids []string) (res map[string]WUOutcome, retry bool, err error) {
+	res = map[string]WUOutcome{}
 	err = comDo(func() error {
 		sess, err := comObject("Microsoft.Update.Session")
 		if err != nil {
@@ -433,49 +497,84 @@ func wuInstallOnce(e *Engine, updateID string) (reboot, retry bool, err error) {
 		}
 		searcher := sv.ToIDispatch()
 		defer searcher.Release()
-		e.Out("Localizando la actualización en Windows Update…")
-		rv, err := oleutil.CallMethod(searcher, "Search", "UpdateID='"+strings.ReplaceAll(updateID, "'", "")+"'")
-		if err != nil {
-			retry = wuRetryable(comCode(err))
-			return wuErr("no se pudo localizar", err)
-		}
-		res := rv.ToIDispatch()
-		defer res.Release()
-		ups, err := getObj(res, "Updates")
-		if err != nil {
-			return err
-		}
-		defer ups.Release()
 		coll, err := comObject("Microsoft.Update.UpdateColl")
 		if err != nil {
 			return err
 		}
 		defer coll.Release()
-		n, need := int(toI64(getProp(ups, "Count"))), 0
-		for i := 0; i < n; i++ {
-			u, err := getObj(ups, "Item", i)
+		idOf := map[int]string{} // posición en la tanda → UpdateID
+		found := map[string]bool{}
+		addFrom := func(online bool, want []string) error {
+			_, _ = oleutil.PutProperty(searcher, "Online", online)
+			rv, err := oleutil.CallMethod(searcher, "Search", wuCriteria(want))
 			if err != nil {
-				continue
+				return err
 			}
-			if toBool(getProp(u, "IsInstalled")) {
+			r := rv.ToIDispatch()
+			defer r.Release()
+			ups, err := getObj(r, "Updates")
+			if err != nil {
+				return err
+			}
+			defer ups.Release()
+			n := int(toI64(getProp(ups, "Count")))
+			for i := 0; i < n; i++ {
+				u, err := getObj(ups, "Item", i)
+				if err != nil {
+					continue
+				}
+				id := ""
+				if ident, err := getObj(u, "Identity"); err == nil {
+					id = fmt.Sprint(getProp(ident, "UpdateID"))
+					ident.Release()
+				}
+				if id == "" || found[id] {
+					u.Release()
+					continue
+				}
+				found[id] = true
+				if toBool(getProp(u, "IsInstalled")) {
+					res[id] = WUOutcome{}
+					u.Release()
+					continue
+				}
+				if toBool(getProp(u, "IsHidden")) {
+					_, _ = oleutil.PutProperty(u, "IsHidden", false)
+				}
+				if !toBool(getProp(u, "EulaAccepted")) {
+					_, _ = oleutil.CallMethod(u, "AcceptEula")
+				}
+				idOf[int(toI64(getProp(coll, "Count")))] = id
+				_, _ = oleutil.CallMethod(coll, "Add", u)
 				u.Release()
-				continue
 			}
-			if toBool(getProp(u, "IsHidden")) {
-				_, _ = oleutil.PutProperty(u, "IsHidden", false) // la ocultó alguien: si la pides, se instala
-			}
-			if !toBool(getProp(u, "EulaAccepted")) {
-				_, _ = oleutil.CallMethod(u, "AcceptEula")
-			}
-			_, _ = oleutil.CallMethod(coll, "Add", u)
-			need++
-			u.Release()
-		}
-		if need == 0 {
-			e.Out("Ya estaba instalada (o Windows la ha sustituido por otra más nueva).")
 			return nil
 		}
-		// ¿está Windows instalando otra cosa? se espera hasta 15 min en vez de fallar
+		e.SetSub(fmt.Sprintf("Localizando %d actualización(es) de Windows", len(ids)), -1)
+		_ = addFrom(false, ids) // lo que Windows ya conoce: no sale a Internet, es inmediato
+		var missing []string
+		for _, id := range ids {
+			if !found[id] {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) > 0 {
+			e.Out(fmt.Sprintf("Buscando %d actualización(es) en los servidores de Microsoft…", len(missing)))
+			if err := addFrom(true, missing); err != nil {
+				retry = wuRetryable(comCode(err))
+				return wuErr("no se pudo localizar", err)
+			}
+		}
+		for _, id := range ids {
+			if !found[id] {
+				res[id] = WUOutcome{} // ya no la ofrece: instalada o sustituida por otra
+			}
+		}
+		total := int(toI64(getProp(coll, "Count")))
+		if total == 0 {
+			e.Out("No queda nada por instalar (ya estaba instalado o Windows lo ha sustituido por algo más nuevo).")
+			return nil
+		}
 		iv, err := oleutil.CallMethod(sess, "CreateUpdateInstaller")
 		if err != nil {
 			return wuErr("no se puede preparar la instalación", err)
@@ -483,7 +582,10 @@ func wuInstallOnce(e *Engine, updateID string) (reboot, retry bool, err error) {
 		ins := iv.ToIDispatch()
 		defer ins.Release()
 		if toBool(getProp(ins, "RebootRequiredBeforeInstallation")) {
-			return errWUReboot
+			for _, id := range idOf {
+				res[id] = WUOutcome{Err: errWUReboot}
+			}
+			return nil
 		}
 		for w := 0; toBool(getProp(ins, "IsBusy")) && w < 18; w++ {
 			if w == 0 {
@@ -491,14 +593,14 @@ func wuInstallOnce(e *Engine, updateID string) (reboot, retry bool, err error) {
 			}
 			time.Sleep(10 * time.Second)
 		}
-		e.Out("Descargando la actualización…")
+		e.SetSub(fmt.Sprintf("Descargando %d actualización(es) de Windows", total), -1)
 		dv, err := oleutil.CallMethod(sess, "CreateUpdateDownloader")
 		if err != nil {
 			return wuErr("no se puede descargar", err)
 		}
 		dl := dv.ToIDispatch()
 		defer dl.Release()
-		_, _ = oleutil.PutProperty(dl, "Priority", 3) // alta: es lo que el usuario está esperando
+		_, _ = oleutil.PutProperty(dl, "Priority", 4) // «extra alta»: es lo que el usuario está esperando
 		if _, err := oleutil.PutProperty(dl, "Updates", coll); err != nil {
 			return err
 		}
@@ -508,56 +610,92 @@ func wuInstallOnce(e *Engine, updateID string) (reboot, retry bool, err error) {
 			return wuErr("no se pudo descargar", err)
 		}
 		dres := drv.ToIDispatch()
-		dcode := toI64(getProp(dres, "ResultCode"))
-		if dcode != 2 && dcode != 3 {
-			h := wuItemHR(dres)
-			dres.Release()
-			retry = wuRetryable(h)
-			if h != 0 {
-				return fmt.Errorf("no se pudo descargar: %s", wuErrText(h))
+		for i, id := range idOf {
+			if v, err := oleutil.CallMethod(dres, "GetUpdateResult", i); err == nil {
+				r := v.ToIDispatch()
+				code := toI64(getProp(r, "ResultCode"))
+				h := uint32(toI64(getProp(r, "HResult")))
+				r.Release()
+				if code != 2 && code != 3 {
+					if wuRetryable(h) {
+						retry = true
+					}
+					res[id] = WUOutcome{Err: fmt.Errorf("no se pudo descargar: %s", wuErrText(h))}
+				}
 			}
-			return fmt.Errorf("no se pudo descargar (resultado %d)", dcode)
 		}
 		dres.Release()
-		e.Out("Instalando la actualización (puede tardar varios minutos)…")
+		// solo se instala lo que se ha descargado bien
+		inst, err := comObject("Microsoft.Update.UpdateColl")
+		if err != nil {
+			return err
+		}
+		defer inst.Release()
+		instID := map[int]string{}
+		for i := 0; i < total; i++ {
+			id := idOf[i]
+			if _, bad := res[id]; bad {
+				continue
+			}
+			if u, err := getObj(coll, "Item", i); err == nil {
+				instID[int(toI64(getProp(inst, "Count")))] = id
+				_, _ = oleutil.CallMethod(inst, "Add", u)
+				u.Release()
+			}
+		}
+		if len(instID) == 0 {
+			return nil
+		}
+		e.SetSub(fmt.Sprintf("Instalando %d actualización(es) de Windows (puede tardar varios minutos)", len(instID)), -1)
 		_, _ = oleutil.PutProperty(ins, "AllowSourcePrompts", false)
 		_, _ = oleutil.PutProperty(ins, "ForceQuiet", true)
-		if _, err := oleutil.PutProperty(ins, "Updates", coll); err != nil {
+		if _, err := oleutil.PutProperty(ins, "Updates", inst); err != nil {
 			return err
 		}
 		xv, err := oleutil.CallMethod(ins, "Install")
 		if err != nil {
 			c := comCode(err)
-			retry = wuRetryable(c)
 			if c == 0x80240044 || c == 0x80070005 {
-				// algunas versiones no aceptan instalar en silencio desde fuera: sin ForceQuiet
 				_, _ = oleutil.PutProperty(ins, "ForceQuiet", false)
 				if xv2, err2 := oleutil.CallMethod(ins, "Install"); err2 == nil {
 					xv, err = xv2, nil
 				}
 			}
 			if err != nil {
+				retry = wuRetryable(c)
 				return wuErr("no se pudo instalar", err)
 			}
 		}
 		x := xv.ToIDispatch()
 		defer x.Release()
-		code := toI64(getProp(x, "ResultCode"))
-		reboot = toBool(getProp(x, "RebootRequired"))
-		if code != 2 && code != 3 {
-			h := wuItemHR(x)
-			if h == 0x8024A105 || h == 0x80240030 {
-				return errWUReboot
+		for i, id := range instID {
+			v, err := oleutil.CallMethod(x, "GetUpdateResult", i)
+			if err != nil {
+				res[id] = WUOutcome{Err: errors.New("Windows Update no ha dicho cómo ha ido")}
+				continue
 			}
-			if h == 0x80242014 { // se termina al reiniciar: no es un fallo
-				reboot = true
-				return nil
+			r := v.ToIDispatch()
+			code := toI64(getProp(r, "ResultCode"))
+			h := uint32(toI64(getProp(r, "HResult")))
+			rb := toBool(getProp(r, "RebootRequired"))
+			r.Release()
+			switch {
+			case code == 2 || code == 3:
+				res[id] = WUOutcome{Reboot: rb}
+			case h == 0x80242014:
+				res[id] = WUOutcome{Reboot: true}
+			case h == 0x8024A105 || h == 0x80240030:
+				res[id] = WUOutcome{Err: errWUReboot}
+			default:
+				if wuRetryable(h) {
+					retry = true
+				}
+				if h != 0 {
+					res[id] = WUOutcome{Err: fmt.Errorf("no se pudo instalar: %s", wuErrText(h))}
+				} else {
+					res[id] = WUOutcome{Err: fmt.Errorf("no se pudo instalar (resultado %d)", code)}
+				}
 			}
-			retry = wuRetryable(h)
-			if h != 0 {
-				return fmt.Errorf("no se pudo instalar: %s", wuErrText(h))
-			}
-			return fmt.Errorf("no se pudo instalar (resultado %d)", code)
 		}
 		return nil
 	})

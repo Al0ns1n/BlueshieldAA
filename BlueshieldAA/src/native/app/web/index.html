@@ -1949,6 +1949,20 @@ html.tdark .ev-sv.g{color:#4ade80}html.tdark .ev-sv.a{color:#fbbf24}html.tdark .
 #p-clean .cx{min-height:440px}
 #p-clean.page.fill>*{flex-shrink:0}
 
+/* 5.4.0 · varias tareas a la vez en la ventana de progreso */
+.sc-jobs{display:none;flex-direction:column;gap:7px;width:min(620px,92%);max-width:100%}
+.sc-jobs.on{display:flex}
+.sc-job{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) 120px 40px;align-items:center;gap:12px;font:500 12px var(--mono);color:color-mix(in srgb,var(--mc) 45%,#cbd5e1)}
+.sc-job>b{font:600 13px Inter,sans-serif;color:#eef2fb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.sc-job>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.sc-job>i{display:block;height:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+.sc-job u{display:block;height:100%;border-radius:4px;background:var(--mc);transition:width .4s ease}
+.sc-job.ind u{animation:subind 1.2s ease-in-out infinite}
+.sc-job>em{font-style:normal;text-align:right;color:#94a3b8}
+/* ventana baja: la escena y la consola encogen para que no se tapen las tareas */
+@media (max-height:780px){.sc-term{height:150px}.isostage{zoom:.8}.sc-blips{max-height:62px;overflow:hidden}}
+@media (max-height:690px){.sc-term{height:112px;margin-bottom:14px}.isostage{zoom:.62}.sc-mid{gap:5px}.sc-blips{max-height:30px}}
+
 </style>
 </head>
 <body>
@@ -2118,6 +2132,7 @@ html.tdark .ev-sv.g{color:#4ade80}html.tdark .ev-sv.a{color:#fbbf24}html.tdark .
     </div>
     <div class="sc-task" id="scTask">Preparando el análisis…</div>
     <div class="sc-subtask" id="scSubtask"><span id="scSubTxt"></span><i><b id="scSubBar"></b></i></div>
+    <div class="sc-jobs" id="scJobs"></div>
     <div class="sc-sub" id="scCount"></div>
     <div class="sc-blips" id="scBlips"></div>
   </div>
@@ -3868,11 +3883,11 @@ function renderUbar(){
   const sec = pend.filter(i => i.status === 'Vulnerable'), exp = pend.filter(isExp);
   const manual = items.find(i => i.group === 'Sin actualización automática');
   const how = items.find(i => i.group === 'Búsqueda' && i.category === 'Programas');
-  const wuBg = items.some(i => i.category === 'Windows' && i.group === 'Búsqueda'); const pBg = !!S.bgUpd;
+  const bgL = (S.bg || '').split(','); const wuBg = !S.busy && bgL.includes('Windows Update'); const pBg = !S.busy && bgL.includes('programas');
   const vul = items.filter(i => i.category === 'Vulnerabilidades' && ['Vulnerable','Revisar'].includes(i.status)).length;
   const dis = S.busy ? 'disabled' : '';
   const bits = [sec.length ? `${sec.length} corrige${sec.length === 1 ? '' : 'n'} fallos de seguridad` : '', exp.length ? `${exp.length} con fallos que se están explotando` : '',
-    vul ? `${vul} con fallos conocidos (CVE)` : '', manual ? `${(manual.name.match(/\d+/) || [''])[0]} se actualizan a mano` : '', how ? how.current : '', pBg ? 'buscando versiones nuevas en segundo plano…' : '', wuBg ? 'Windows Update: buscando en segundo plano' : '', S.lastScan ? 'último análisis ' + hoursAgo(S.lastScan) : ''].filter(Boolean);
+    vul ? `${vul} con fallos conocidos (CVE)` : '', manual ? `${(manual.name.match(/\d+/) || [''])[0]} se actualizan a mano` : '', how ? how.current : '', pBg && wuBg ? 'comprobando programas y Windows Update en segundo plano…' : pBg ? 'comprobando el resto de programas en segundo plano…' : wuBg ? 'preguntando a Windows Update en segundo plano…' : '', S.lastScan ? 'último análisis ' + hoursAgo(S.lastScan) : ''].filter(Boolean);
   box.style.display = '';
   const searching = !S.lastScan || (S.busy && !items.length);
   const html = `<div class="ub-i ${searching ? 'wait' : exp.length || sec.length ? 'bad' : pend.length ? 'warn' : 'ok'}"><i class="ic">${ic(searching ? 'refresh' : pend.length ? 'dl' : 'check')}</i></div>
@@ -6179,6 +6194,7 @@ function scLog(lines){
 let scDone = 0;
 function updateScanner(st, wasBusy){
   if (st.phase === 'refresh') return; // refresco ligero en segundo plano: sin ventana
+  if (st.busy) clearTimeout(SC.finT);
   if (st.busy && !wasBusy && !SC.userClosed) scanner(true);
   if (!st.busy) { SC.userClosed = false; if (SC.on) { scFinish(st); } return; }
   if (!SC.on) return;
@@ -6196,27 +6212,47 @@ function updateScanner(st, wasBusy){
   $('#scTask').textContent = scanMode ? 'Analizando el equipo' : (st.item || st.status || 'Trabajando…');
   const sp = typeof st.subPct === 'number' ? st.subPct : -1;
   $('#scSubTxt').textContent = st.sub || (scanMode ? (running.length ? 'Comprobando ' + running.join(', ') : 'Preparando…') : '');
-  $('#scSubtask').classList.toggle('on', !!(st.sub || scanMode));
+  const jobs = st.jobs || [], multi = !scanMode && jobs.length > 1;
+  scJobs(multi ? jobs : []);
+  if (multi) $('#scTask').textContent = `${jobs.length} a la vez`;
+  $('#scSubtask').classList.toggle('on', !multi && !!(st.sub || scanMode));
   $('#scSubtask').classList.toggle('ind', sp < 0);
   $('#scSubBar').style.width = (sp < 0 ? 30 : sp) + '%';
   // barra de la pantalla: porcentaje real de la subtarea o, si no hay, del conjunto
   const bar = sp >= 0 ? sp : (scanMode ? null : (steps ? Math.round(100*done.length/steps) : null));
   const fill = $('#scrFill'); if (fill) fill.setAttribute('width', bar === null ? 0 : (76*bar/100).toFixed(1));
   $('#scanner').classList.toggle('bar-ind', sp < 0);
-  $('#scCount').textContent = scanMode ? (steps ? `${done.length} de ${steps} comprobaciones` : '') : (steps ? `Elemento ${Math.min(step+1, steps)} de ${steps}` : 'Trabajo en segundo plano…');
+  $('#scCount').textContent = scanMode ? (steps ? `${done.length} de ${steps} comprobaciones` : '') : (steps ? (multi || steps > 1 ? `${done.length} de ${steps} terminados` : 'Elemento 1 de 1') : 'Trabajo en segundo plano…');
   // puntos del suelo: uno por comprobación o por elemento
-  const cur = scanMode ? running.map((_, i) => done.length + i) : [step];
+  const cur = running.length ? running.map((_, i) => done.length + i) : [step];
   scDots(steps, done.length, cur);
   // fichas: hecho ✓ / en curso / en espera
   let chips = [];
   if (scanMode) chips = [...done.map(n => ['ok', n]), ...running.map(n => ['run', n])];
-  else chips = queue.map((n, i) => [i < done.length ? 'ok' : (i === step && act !== 'restore' ? 'run' : 'wait'), n]);
+  else { // ya no van en orden: se mira qué ha terminado y qué está en marcha
+    const cnt = l => l.reduce((m, n) => (m[n] = (m[n] || 0) + 1, m), Object.create(null)), dn = cnt(done), rn = cnt(running);
+    chips = queue.map(n => [dn[n] ? (dn[n]--, 'ok') : rn[n] ? (rn[n]--, 'run') : 'wait', n]);
+    if (multi) chips = chips.filter(c => c[0] !== 'run'); // ya salen arriba, con su barra
+  }
   const icoB = {ok:'<svg viewBox="0 0 16 16"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>', run:'<i class="spin"></i>', wait:'<i class="wt"></i>'};
   const view = chips.length > 9 ? chips.filter(c => c[0] !== 'ok').slice(0, 7).concat(chips.filter(c => c[0] === 'ok').slice(-2)) : chips;
   const blipsHTML = view.map(([k, n]) => `<span class="blip b-${k}">${icoB[k]}${esc(cap(n))}</span>`).join('') + (chips.length > view.length ? `<span class="blip b-more">+${chips.length - view.length}</span>` : '');
   const bl = $('#scBlips'); if (bl.dataset.h !== blipsHTML) { bl.innerHTML = blipsHTML; bl.dataset.h = blipsHTML; }
 }
+// una fila por cada cosa en marcha: nombre, qué está haciendo y su barra
+function scJobs(l){
+  const box = $('#scJobs'); if (!box) return;
+  box.classList.toggle('on', l.length > 0);
+  while (box.children.length > l.length) box.lastChild.remove();
+  while (box.children.length < l.length) { const d = document.createElement('div'); d.className = 'sc-job'; d.innerHTML = '<b></b><span></span><i><u></u></i><em></em>'; box.appendChild(d); }
+  l.forEach((j, k) => {
+    const d = box.children[k], ind = !(j.pct >= 0);
+    d.children[0].textContent = j.name; d.children[1].textContent = j.sub || 'Preparando…';
+    d.classList.toggle('ind', ind); d.querySelector('u').style.width = (ind ? 30 : j.pct) + '%'; d.children[3].textContent = ind ? '' : j.pct + ' %';
+  });
+}
 function scFinish(st){
+  scJobs([]);
   scScene('done');
   scRingTo(100, HUD.key, true);
   $('#scTag').textContent = 'Completado'; $('#scTask').textContent = st.result || 'Proceso terminado.';
@@ -6224,7 +6260,7 @@ function scFinish(st){
   const f = $('#scrFill'); if (f) f.setAttribute('width', 76);
   scDots(SC.lastSteps || 0, 999, []);
   $('#scBlips').innerHTML = `<span class="blip b-ok"><svg viewBox="0 0 16 16"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>Terminado</span>`; $('#scBlips').dataset.h = '';
-  setTimeout(() => { scanner(false); SC.scene = ''; $('#scLog').innerHTML=''; }, 2600);
+  clearTimeout(SC.finT); SC.finT = setTimeout(() => { scanner(false); SC.scene = ''; $('#scLog').innerHTML=''; }, 1200);
 }
 function closeScanner(){ SC.userClosed = true; scanner(false); }
 
@@ -6237,7 +6273,7 @@ async function poll(force){
     const changed = st.items !== undefined && st.items !== null;
     if (changed) { S.items = st.items || []; S.ver = st.ver; }
     S.lastScan = st.lastScan || null;
-    const wasBusy = S.busy; S.busy = st.busy; if (S.bgUpd !== !!st.bgUpd) { S.bgUpd = !!st.bgUpd; if (typeof renderUbar === 'function') renderUbar(); }
+    const wasBusy = S.busy; S.busy = st.busy; const bg = (st.bg || []).join(); if (S.bgUpd !== !!st.bgUpd || S.bg !== bg) { S.bgUpd = !!st.bgUpd; S.bg = bg; if (typeof renderUbar === 'function') renderUbar(); }
     $('#status').textContent = st.status || 'Listo.';
     updateScanner(st, wasBusy);
     const bar = $('#bar'); const [v, m] = st.prog || [0,0];

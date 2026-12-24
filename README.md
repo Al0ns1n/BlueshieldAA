@@ -7,7 +7,7 @@
 Sabe qué fallos se están explotando **hoy** en el mundo y te dice si afectan a **tu versión exacta** de cada programa.<br>
 Actualiza, vigila la red, frena el ransomware y limpia el disco. Todo en local, sin cuentas y sin claves.
 
-![Versión](https://img.shields.io/badge/versión-4.5.1-2f7de1)
+![Versión](https://img.shields.io/badge/versión-5.4.0-2f7de1)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
 ![Go](https://img.shields.io/badge/hecho%20con-Go%20%2B%20WebView2-00add8)
 ![Licencia](https://img.shields.io/badge/licencia-MIT-green)

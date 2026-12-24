@@ -32,8 +32,13 @@ VIAddVersionKey /LANG=3082 "LegalCopyright" "BlueShieldAA"
 
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\BlueShieldAA"
 
+; Las tareas programadas son archivos: solo se llama a schtasks (lento) si la tarea existe.
+; Sysnative = la carpeta System32 de verdad vista desde un instalador de 32 bits.
+!define TAREAS "$WINDIR\Sysnative\Tasks\BlueShieldAA"
 !macro QuitarTarea NOMBRE
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "\BlueShieldAA\${NOMBRE}" /F'
+  ${If} ${FileExists} "${TAREAS}\${NOMBRE}"
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "\BlueShieldAA\${NOMBRE}" /F'
+  ${EndIf}
 !macroend
 
 Function CerrarApp
@@ -86,8 +91,12 @@ Section "BlueShieldAA" SecMain
   !insertmacro QuitarTarea "Nocturna"
 
   ; El guardián anti-ransomware (si está activado) se para para poder sustituir el programa
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /End /TN "\BlueShieldAA\Guardian"'
-  Sleep 1500
+  StrCpy $2 0
+  ${If} ${FileExists} "${TAREAS}\Guardian"
+    StrCpy $2 1
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /End /TN "\BlueShieldAA\Guardian"'
+    Sleep 1500
+  ${EndIf}
 
   SetOutPath "$INSTDIR"
   File "/oname=BlueShieldAA.exe" "${EXE}"
@@ -111,7 +120,9 @@ Section "BlueShieldAA" SecMain
   WriteRegDWORD HKLM "${UNINST}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST}" "NoRepair" 1
   ; Si el guardián estaba activado vuelve a arrancar con la versión nueva (si no existe, no hace nada)
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /Run /TN "\BlueShieldAA\Guardian"'
+  ${If} $2 == 1
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /Run /TN "\BlueShieldAA\Guardian"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

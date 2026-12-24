@@ -56,9 +56,12 @@ var pageCats = map[string][]string{
 
 // Scanner: una comprobación que devuelve elementos de una o varias categorías.
 type Scanner struct {
-	Name  string   // texto corto para "Analizando …"
-	Cats  []string // categorías que sustituye al terminar
-	Slow  bool     // en el arranque rápido va en segundo plano
+	Name string   // texto corto para "Analizando …"
+	Cats []string // categorías que sustituye al terminar
+	Slow bool     // en el arranque rápido va en segundo plano
+	// Cap: en un análisis completo, lo máximo que se le espera. Si tarda más, el análisis termina
+	// sin él y su resultado aparece solo en cuanto esté (0 = defaultCap).
+	Cap   time.Duration
 	Order int
 	Cmd   string // orden que se enseña en la consola al empezar
 	Run   func(e *Engine) ([]*Item, error)
@@ -81,8 +84,8 @@ type Engine struct {
 	ver      int
 	busy     bool
 	bgUpd    bool
-	bgN      int             // refrescos en segundo plano en marcha
-	inFlight map[string]bool // analizadores que se están ejecutando ahora mismo
+	bgN      int                // refrescos en segundo plano en marcha
+	flights  map[string]*flight // analizadores que se están ejecutando ahora mismo
 	status   string
 	prog     [2]int
 	result   string
@@ -91,6 +94,11 @@ type Engine struct {
 	logSeq   int
 	scanners []Scanner
 	actions  map[string]Action
+	batches  map[string]BatchAction // acciones que se hacen de una vez para varios elementos
+	tasks    map[string]taskKind    // acciones que pueden ir a la vez que otras
+	jobs     []*Job                 // lo que está en marcha ahora mismo (en paralelo)
+	ndone    int                    // elementos terminados en la tanda actual
+	runCats  map[string]bool        // categorías que se están cambiando ahora mismo
 	alts     map[string]Action
 
 	// Para la ventana de progreso: fase, escena, qué corre, qué ha terminado y la subtarea
@@ -118,7 +126,8 @@ func NewEngine(st *Store) *Engine {
 
 func (e *Engine) AddScanner(s Scanner)            { e.scanners = append(e.scanners, s) }
 func (e *Engine) AddAction(name string, a Action) { e.actions[name] = a }
-func (e *Engine) AddAlt(name string, a Action)    { e.alts[name] = a }
+
+func (e *Engine) AddAlt(name string, a Action) { e.alts[name] = a }
 
 // ---------- registro ----------
 
@@ -147,6 +156,8 @@ type StateOut struct {
 	Item     string    `json:"item"`
 	Sub      string    `json:"sub"`
 	SubPct   int       `json:"subPct"`
+	Jobs     []Job     `json:"jobs"`
+	Bg       []string  `json:"bg"` // comprobaciones que siguen buscando en segundo plano
 	Ver      int       `json:"ver"`
 	Items    []*Item   `json:"items"`
 	Logs     []LogLine `json:"logs"`
@@ -162,9 +173,16 @@ type StateOut struct {
 func (e *Engine) State(ver, logNext int) StateOut {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := StateOut{Ver: e.ver, Busy: e.busy, BgUpd: e.bgUpd, Status: e.status, Prog: e.prog, Result: e.result, LogNext: e.logSeq,
+	out := StateOut{Ver: e.ver, Busy: e.busy, BgUpd: e.bgUpd || len(e.flights) > 0, Jobs: []Job{}, Bg: []string{}, Status: e.status, Prog: e.prog, Result: e.result, LogNext: e.logSeq,
 		Phase: e.phase, Act: e.act, Running: append([]string{}, e.running...), Done: append([]string{}, e.done...), Queue: append([]string{}, e.queue...),
 		Step: e.step, Steps: e.steps, Item: e.item, Sub: e.sub, SubPct: e.subPct}
+	for n := range e.flights {
+		out.Bg = append(out.Bg, n)
+	}
+	sort.Strings(out.Bg)
+	for _, j := range e.jobs {
+		out.Jobs = append(out.Jobs, *j)
+	}
 	if !e.lastScan.IsZero() {
 		out.LastScan = e.lastScan.Format(time.RFC3339)
 	}
@@ -174,11 +192,9 @@ func (e *Engine) State(ver, logNext int) StateOut {
 			out.Items = []*Item{}
 		}
 	}
-	for _, l := range e.logs {
-		if l.Seq > logNext {
-			out.Logs = append(out.Logs, l)
-		}
-	}
+	// solo lo nuevo: el registro va ordenado, se busca por dónde empezar en vez de recorrerlo entero
+	i := sort.Search(len(e.logs), func(i int) bool { return e.logs[i].Seq > logNext })
+	out.Logs = append(out.Logs, e.logs[i:]...)
 	return out
 }
 
@@ -339,6 +355,7 @@ func (e *Engine) Scan(quick bool) {
 	e.mu.Unlock()
 	e.Log("title", "━━ Análisis del equipo · BlueShieldAA %s ━━", AppVersion)
 
+	t0 := time.Now()
 	var fg, bg []Scanner
 	for _, s := range e.scanners {
 		if quick && s.Slow {
@@ -347,16 +364,20 @@ func (e *Engine) Scan(quick bool) {
 			fg = append(fg, s)
 		}
 	}
-	e.runScanners(fg, true)
+	late := e.runScanners(fg, true)
 	items := e.Items()
 	sc := Score(items)
 	e.mu.Lock()
 	e.lastScan = time.Now()
-	e.result = fmt.Sprintf("Análisis terminado: puntuación %d de 100, %d aviso(s) pendientes.", sc, countPending(items))
+	e.result = fmt.Sprintf("Análisis terminado en %s: puntuación %d de 100, %d aviso(s) pendientes.", fmtSecs(time.Since(t0)), sc, countPending(items))
+	if len(late) > 0 {
+		e.result += " " + cap1(strings.Join(late, " y ")) + ternary(len(late) > 1, " siguen", " sigue") + " buscando en segundo plano; lo nuevo aparecerá solo."
+	}
 	e.busy, e.status, e.prog = false, "Listo.", [2]int{0, 0}
 	e.resetProgress()
 	e.mu.Unlock()
 	e.Log("ok", "✔ %s", e.result)
+	e.Timing("análisis", "completo", time.Since(t0), strings.Join(late, ", "))
 	if len(bg) == 0 {
 		e.St.AddScore(sc)
 		e.St.SaveItems(items)
@@ -388,7 +409,87 @@ func countPending(items []*Item) int {
 	return n
 }
 
-func (e *Engine) runScanners(list []Scanner, progress bool) {
+// defaultCap: lo máximo que un análisis completo espera a una comprobación.
+const defaultCap = 45 * time.Second
+
+// flight: un analizador en marcha. Si otro lo pide mientras tanto, no se lanza dos veces: se
+// espera al mismo.
+type flight struct {
+	done chan struct{}
+	late bool // quien lo pidió ya no lo espera: al terminar se guarda y se anota
+}
+
+// launch arranca un analizador (o se engancha al que ya está en marcha). El resultado lo coloca
+// él mismo al terminar, lo esté esperando alguien o no. sem limita cuántos ligeros van a la vez.
+func (e *Engine) launch(s Scanner, sem chan struct{}) *flight {
+	e.mu.Lock()
+	if f := e.flights[s.Name]; f != nil {
+		e.mu.Unlock()
+		return f
+	}
+	if e.flights == nil {
+		e.flights = map[string]*flight{}
+	}
+	f := &flight{done: make(chan struct{})}
+	e.flights[s.Name] = f
+	e.mu.Unlock()
+	go func() {
+		if !s.Slow { // winget y Windows Update esperan a otros: no ocupan sitio
+			sem <- struct{}{}
+			defer func() { <-sem }()
+		}
+		t0 := time.Now()
+		if s.Cmd != "" {
+			e.Cmd("%s", s.Cmd)
+		}
+		items, err := safeRun(s, e)
+		took := time.Since(t0)
+		// si justo ahora se están aplicando cambios en esto mismo, el resultado ya es viejo: se
+		// descarta, porque al acabar los cambios se vuelve a comprobar.
+		stale := false
+		e.mu.Lock()
+		for _, c := range s.Cats {
+			stale = stale || e.runCats[c]
+		}
+		e.mu.Unlock()
+		switch {
+		case err != nil:
+			e.Log("err", "✖ %s: %v", s.Name, err)
+		case !stale:
+			e.replaceCats(s.Cats, items)
+			e.Log("ok", "✔ %s: %d elemento(s) en %.1f s", s.Name, len(items), took.Seconds())
+		}
+		e.mu.Lock()
+		delete(e.flights, s.Name)
+		late := f.late
+		e.ver++
+		e.mu.Unlock()
+		if late && err == nil && !stale {
+			e.St.SaveItems(e.Items())
+		}
+		e.Timing("comprobación", s.Name, took, ternary(err != nil, "error", fmt.Sprintf("%d elemento(s)", len(items))))
+		close(f.done)
+	}()
+	return f
+}
+
+// publish enseña un resultado provisional mientras el analizador sigue (no si justo ahora se
+// está cambiando esa categoría).
+func (e *Engine) publish(cats []string, items []*Item) {
+	e.mu.Lock()
+	for _, c := range cats {
+		if e.runCats[c] {
+			e.mu.Unlock()
+			return
+		}
+	}
+	e.mu.Unlock()
+	e.replaceCats(cats, items)
+}
+
+// runScanners pasa los analizadores a la vez. Con progress (análisis completo) no espera a
+// ninguno más de su límite; devuelve los que han quedado buscando en segundo plano.
+func (e *Engine) runScanners(list []Scanner, progress bool) (late []string) {
 	sort.SliceStable(list, func(a, b int) bool { return list[a].Order < list[b].Order })
 	var wg sync.WaitGroup
 	var rmu sync.Mutex
@@ -411,30 +512,45 @@ func (e *Engine) runScanners(list []Scanner, progress bool) {
 		}
 		e.mu.Unlock()
 	}
-	// como mucho 2 a la vez: cada analizador puede lanzar PowerShell, y varios juntos se notan
-	sem := make(chan struct{}, 2)
+	// ya no se lanza PowerShell (desde la 4.3): pueden ir muchos a la vez sin que se note
+	sem := make(chan struct{}, 6)
+	rmu.Lock()
 	for _, s := range list {
+		running[s.Name] = true
+	}
+	upd()
+	rmu.Unlock()
+	for _, s := range list {
+		f := e.launch(s, sem)
 		wg.Add(1)
 		go func(s Scanner) {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			rmu.Lock()
-			running[s.Name] = true
-			upd()
-			rmu.Unlock()
-			t0 := time.Now()
-			if s.Cmd != "" {
-				e.Cmd("%s", s.Cmd)
-			}
-			items, err := safeRun(s, e)
-			if err != nil {
-				e.Log("err", "✖ %s: %v", s.Name, err)
+			isLate := false
+			if progress {
+				limit := s.Cap
+				if limit == 0 {
+					limit = defaultCap
+				}
+				tm := time.NewTimer(limit)
+				select {
+				case <-f.done:
+				case <-tm.C:
+					e.mu.Lock()
+					if e.flights[s.Name] == f { // de verdad sigue en marcha
+						f.late, isLate = true, true
+					}
+					e.mu.Unlock()
+				}
+				tm.Stop()
 			} else {
-				e.replaceCats(s.Cats, items)
-				e.Log("ok", "✔ %s: %d elemento(s) en %.1f s", s.Name, len(items), time.Since(t0).Seconds())
+				<-f.done
 			}
 			rmu.Lock()
+			defer rmu.Unlock()
+			if isLate {
+				late = append(late, s.Name)
+				e.Log("info", "%s tarda más de lo normal: se deja buscando en segundo plano.", cap1(s.Name))
+			}
 			delete(running, s.Name)
 			done++
 			if progress {
@@ -443,10 +559,25 @@ func (e *Engine) runScanners(list []Scanner, progress bool) {
 				e.mu.Unlock()
 			}
 			upd()
-			rmu.Unlock()
 		}(s)
 	}
 	wg.Wait()
+	sort.Strings(late)
+	return late
+}
+
+func cap1(s string) string {
+	r := []rune(s)
+	if len(r) == 0 {
+		return s
+	}
+	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
+// Timing apunta cuánto ha tardado cada cosa en tiempos.txt (carpeta de datos), para poder ver
+// qué va lento en un equipo concreto. Solo nombres y segundos; no sale del equipo.
+func (e *Engine) Timing(kind, name string, d time.Duration, note string) {
+	e.St.AddTiming(kind, name, d, note)
 }
 
 // panicHook anota en fallos.txt los fallos capturados (lo pone main en Windows).
@@ -557,106 +688,6 @@ func (e *Engine) Plan(ids []string) Plan {
 	return p
 }
 
-// Run ejecuta las acciones de los elementos indicados, uno detrás de otro.
-func (e *Engine) Run(ids []string) {
-	e.mu.Lock()
-	if e.busy {
-		e.mu.Unlock()
-		return
-	}
-	e.busy, e.result = true, ""
-	var todo []*Item
-	for _, id := range ids {
-		if it := e.find(id); it != nil && canAct(it) {
-			todo = append(todo, it)
-		}
-	}
-	e.phase = runPhase(todo)
-	e.queue = nil
-	for _, it := range todo {
-		e.queue = append(e.queue, it.Name)
-	}
-	e.act, e.done, e.running, e.steps, e.step, e.sub, e.subPct = actScene(""), nil, nil, len(todo), 0, "", -1
-	e.mu.Unlock()
-	e.Log("title", "━━ %s: %d elemento(s) ━━", map[string]string{"update": "Aplicando cambios", "clean": "Liberando espacio", "fix": "Aplicando ajustes de seguridad"}[e.phase], len(todo))
-
-	// 5.3.0: ya no se crea un punto de restauración antes de cada cambio (ocupaba disco sin que
-	// se viera). Si se quiere uno, está en Herramientas → «Crear punto de restauración».
-
-	ok, fail := 0, 0
-	for i, it := range todo {
-		e.mu.Lock()
-		e.prog = [2]int{i * 100, len(todo) * 100}
-		e.status = "Procesando " + it.Name + "..."
-		e.step, e.item, e.act, e.sub, e.subPct = i, it.Name, actScene(it.Action), "", -1
-		e.mu.Unlock()
-		e.Log("title", "▸ [%d/%d] %s", i+1, len(todo), it.Name)
-		a, found := e.actions[it.Action]
-		var st string
-		var err error
-		if !found {
-			err = fmt.Errorf("esta acción todavía no está disponible en la versión %s", AppVersion)
-		} else {
-			st, err = runAction(a, e, it)
-		}
-		e.mu.Lock()
-		if err != nil {
-			fail++
-			it.Status = "Falló"
-			it.Detail = strings.TrimSpace(it.Detail + "\n\nÚltimo intento: " + err.Error())
-		} else {
-			ok++
-			if st == "" {
-				st = "Al día"
-			}
-			it.Status = st
-		}
-		it.Checked = false
-		e.done = append(e.done, it.Name)
-		id := it.ID
-		e.St.WithCfg(func(c *Config) { delete(c.Checked, id) })
-		e.ver++
-		e.mu.Unlock()
-		if err != nil {
-			e.Log("err", "✖ %s: %v", it.Name, err)
-		} else {
-			e.Log("ok", "✔ %s: %s", it.Name, strings.ToLower(st))
-		}
-	}
-	e.St.SaveConfig()
-	items := e.Items()
-	e.St.SaveItems(items)
-	e.mu.Lock()
-	switch {
-	case fail == 0:
-		e.result = fmt.Sprintf("Hecho: %d elemento(s) resuelto(s).", ok)
-	case ok == 0:
-		e.result = fmt.Sprintf("No se pudo resolver ninguno de los %d elemento(s). Mira el Registro.", fail)
-	default:
-		e.result = fmt.Sprintf("%d resuelto(s) y %d con error. Mira el Registro.", ok, fail)
-	}
-	e.busy, e.status, e.prog = false, "Listo.", [2]int{0, 0}
-	e.resetProgress()
-	e.mu.Unlock()
-	e.St.AddScore(Score(items))
-	// Se vuelve a comprobar de verdad lo que se ha tocado (versión instalada, espacio que queda,
-	// ajuste aplicado), para que lo que se ve nunca se quede con datos viejos.
-	cats := map[string]bool{}
-	for _, it := range todo {
-		cats[it.Category] = true
-	}
-	var cl []string
-	for c := range cats {
-		cl = append(cl, c)
-	}
-	if postRunRefresh {
-		go e.RefreshCats(cl...)
-	}
-}
-
-// postRunRefresh: en las pruebas se apaga (el refresco en segundo plano escribiría después del test).
-var postRunRefresh = true
-
 // RefreshCats vuelve a pasar los analizadores de esas categorías en segundo plano.
 func (e *Engine) RefreshCats(cats ...string) {
 	want := map[string]bool{}
@@ -673,7 +704,26 @@ func (e *Engine) RefreshCats(cats ...string) {
 		}
 	}
 	if len(names) > 0 {
-		e.refreshWait(names...)
+		e.waitFlights(names) // lo que ya estuviera en marcha empezó antes del cambio: no vale
+		e.Refresh(names...)
+	}
+}
+
+// waitFlights espera a que terminen esos analizadores si están en marcha (como mucho 5 min).
+func (e *Engine) waitFlights(names []string) {
+	end := time.After(5 * time.Minute)
+	for _, n := range names {
+		e.mu.Lock()
+		f := e.flights[n]
+		e.mu.Unlock()
+		if f == nil {
+			continue
+		}
+		select {
+		case <-f.done:
+		case <-end:
+			return
+		}
 	}
 }
 
@@ -690,30 +740,20 @@ func (e *Engine) StartupRefresh(age, quickAge, slowAge time.Duration) {
 			names = append(names, s.Name)
 		}
 	}
-	time.Sleep(4 * time.Second) // que la ventana termine de abrir antes de lanzar nada
-	e.refreshWait(names...)
+	time.Sleep(startupDelay) // que la ventana termine de abrir antes de lanzar nada
+	e.Refresh(names...)
 	e.mu.Lock()
 	e.lastScan = time.Now()
 	e.mu.Unlock()
 	e.St.AddScore(Score(e.Items()))
 }
 
-// refreshWait es Refresh, pero si ya hay otro refresco en marcha espera a que termine.
-func (e *Engine) refreshWait(names ...string) {
-	for i := 0; i < 600; i++ {
-		e.mu.Lock()
-		free := !e.bgUpd && !e.busy
-		e.mu.Unlock()
-		if free {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	e.Refresh(names...)
-}
+// startupDelay: lo que se espera al abrir antes de poner los datos al día.
+var startupDelay = 1500 * time.Millisecond
 
 func (e *Engine) resetProgress() {
 	e.phase, e.act, e.running, e.item, e.sub, e.subPct, e.step, e.steps, e.queue = "", "", nil, "", "", -1, 0, 0, nil
+	e.jobs, e.ndone = nil, 0
 }
 
 // runPhase: título general de la tarea (la interfaz lo usa para el rótulo de arriba).
@@ -758,7 +798,7 @@ func (e *Engine) Cmd(format string, a ...any) { e.Log("cmd", "> "+format, a...) 
 func (e *Engine) Out(line string)             { e.Log("out", "%s", line) }
 
 // SetSub actualiza la subtarea del elemento en curso ("Descargando 40 MB de 98 MB", 41 %).
-// pct < 0 = sin porcentaje conocido.
+// pct < 0 = sin porcentaje conocido. (Lo que va en paralelo usa el SetSub de su Task.)
 func (e *Engine) SetSub(text string, pct int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -767,24 +807,11 @@ func (e *Engine) SetSub(text string, pct int) {
 	}
 	e.sub, e.subPct = text, pct
 	if pct >= 0 && e.steps > 0 {
-		if pct > 100 {
-			pct = 100
-		}
 		// el porcentaje global nunca retrocede (p. ej. al pasar de "descargando" a "instalando")
-		if v := e.step*100 + pct; v > e.prog[0] || e.prog[1] != e.steps*100 {
+		if v := e.ndone*100 + min(pct, 100); v > e.prog[0] || e.prog[1] != e.steps*100 {
 			e.prog = [2]int{v, e.steps * 100}
 		}
 	}
-}
-
-func needsRestorePoint(l []*Item) bool {
-	for _, it := range l {
-		switch it.Action {
-		case "winget", "smb1", "rdpoff", "svcoff", "uninstall", "pentestfix", "guestoff":
-			return true
-		}
-	}
-	return false
 }
 
 func runAction(a Action, e *Engine, it *Item) (st string, err error) {
@@ -808,6 +835,11 @@ func (e *Engine) RunAlt(id string) string {
 	if it.Alt == "closeupdate" {
 		// "Cerrar y actualizar": misma actualización, con ventana de progreso, cerrando antes el programa
 		e.SetFlag("cerrar:" + it.ID)
+		e.mu.Lock()
+		if it.Status == "Pendiente" { // ya instalada, a falta de cerrar el programa
+			it.Status = "Actualizar"
+		}
+		e.mu.Unlock()
 		go e.Run([]string{it.ID})
 		return ""
 	}
@@ -919,14 +951,10 @@ func (e *Engine) Refresh(names ...string) {
 	// los que ya se están ejecutando (por el refresco de al abrir, por ejemplo) no se lanzan
 	// otra vez: su resultado llega igual. Los demás arrancan ya, sin esperar a que acabe el otro.
 	e.mu.Lock()
-	if e.inFlight == nil {
-		e.inFlight = map[string]bool{}
-	}
 	var l []Scanner
 	for _, s := range e.scanners {
-		if want[s.Name] && !e.inFlight[s.Name] {
+		if want[s.Name] && e.flights[s.Name] == nil {
 			l = append(l, s)
-			e.inFlight[s.Name] = true
 		}
 	}
 	if len(l) == 0 {
@@ -937,12 +965,8 @@ func (e *Engine) Refresh(names ...string) {
 	e.bgUpd = true
 	e.mu.Unlock()
 	e.runScanners(l, false)
-	items := e.Items()
-	e.St.SaveItems(items)
+	e.St.SaveItems(e.Items())
 	e.mu.Lock()
-	for _, s := range l {
-		delete(e.inFlight, s.Name)
-	}
 	e.bgN--
 	e.bgUpd = e.bgN > 0
 	e.ver++

@@ -332,6 +332,9 @@ func analyzeFile(path string) *FAResult {
 	if err != nil {
 		return &FAResult{Err: "No se puede leer el archivo: " + err.Error(), Path: path}
 	}
+	// Defender es lo que más tarda: empieza ya, mientras se hace todo lo demás
+	def := make(chan string, 1)
+	go func() { def <- defenderScan(path) }()
 	r := AnalyzeBytes(path, data, size)
 	r.Path = path
 	// firma y origen con funciones nativas (sin PowerShell)
@@ -377,7 +380,7 @@ func analyzeFile(path string) *FAResult {
 		r.add("ok", -15, "Firmado por "+r.Signer, "La firma digital es válida y el archivo no se ha modificado desde que se firmó.")
 	}
 	Reputation(r)
-	r.Defender = defenderScan(path)
+	r.Defender = <-def
 	if strings.HasPrefix(r.Defender, "AMENAZA") {
 		r.add("danger", 50, "Microsoft Defender lo detecta", r.Defender)
 	}

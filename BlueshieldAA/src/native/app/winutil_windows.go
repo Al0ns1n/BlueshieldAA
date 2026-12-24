@@ -67,7 +67,7 @@ func sysDir() string {
 func runExe(timeout time.Duration, name string, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := hidden(exec.CommandContext(ctx, name, args...))
+	cmd := hiddenNormal(exec.CommandContext(ctx, name, args...)) // siempre hay alguien esperando el resultado
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -275,7 +275,7 @@ func desktopUserHome() string {
 
 // runExeStream ejecuta un programa oculto enseñando en directo su salida en la consola de la
 // ventana de progreso, y convierte las barras de winget en porcentaje real.
-func runExeStream(e *Engine, timeout time.Duration, name string, args ...string) (string, int, error) {
+func runExeStream(e Con, timeout time.Duration, name string, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := hiddenNormal(exec.CommandContext(ctx, name, args...))

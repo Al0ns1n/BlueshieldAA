@@ -126,6 +126,7 @@ func main() {
 	st := NewStore(dir)
 	setupCrashLog(st)
 	HostInfoPath = st.Path("equipo.json")
+	featCache.path = st.Path("caracteristicas-windows.json")
 	e := NewEngine(st)
 	registerScanners(e)
 	registerActions(e)
@@ -136,7 +137,8 @@ func main() {
 	if os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") == "" {
 		os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-background-networking --disable-component-update --disable-sync --disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,Translate --renderer-process-limit=1")
 	}
-	debug.SetMemoryLimit(160 << 20)
+	baseMemLimit = 160 << 20
+	debug.SetMemoryLimit(baseMemLimit)
 	wvData := filepath.Join(os.Getenv("LOCALAPPDATA"), AppName, "webview")
 	if portable {
 		wvData = filepath.Join(dir, "webview")

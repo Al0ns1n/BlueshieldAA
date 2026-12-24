@@ -120,3 +120,41 @@ func TestDiskScan(t *testing.T) {
 		}
 	}
 }
+
+// Borrar por ramas a la vez: borra todo, cuenta bien y respeta desktop.ini y los enlaces.
+func TestDeleteInsideParalelo(t *testing.T) {
+	d, out := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(out, "fuera.txt"), []byte("no tocar"), 0o644)
+	want := int64(0)
+	n := 0
+	for i := 0; i < 30; i++ {
+		p := filepath.Join(d, "c"+itoa(i), "x", "y")
+		os.MkdirAll(p, 0o755)
+		n += 3
+		for j := 0; j < 20; j++ {
+			os.WriteFile(filepath.Join(p, "f"+itoa(j)), make([]byte, 10), 0o444)
+			want += 10
+			n++
+		}
+	}
+	os.WriteFile(filepath.Join(d, "desktop.ini"), []byte("x"), 0o644)
+	_ = os.Symlink(out, filepath.Join(d, "enlace"))
+	if _, err := os.Lstat(filepath.Join(d, "enlace")); err == nil { // en Windows hace falta permiso para crearlo
+		n++
+	}
+	if s := dirSize(d); s != want+1 {
+		t.Errorf("tamaño %d, se esperaba %d", s, want+1)
+	}
+	r := &DeleteResult{}
+	deleteInside(d, r)
+	l, _ := os.ReadDir(d)
+	if len(l) != 1 || l[0].Name() != "desktop.ini" {
+		t.Errorf("quedan %d", len(l))
+	}
+	if r.Deleted != n || r.Failed != 0 || r.Freed < want {
+		t.Errorf("%+v, se esperaban %d", r, n)
+	}
+	if _, err := os.Stat(filepath.Join(out, "fuera.txt")); err != nil {
+		t.Error("ha seguido el enlace y ha borrado lo de fuera")
+	}
+}

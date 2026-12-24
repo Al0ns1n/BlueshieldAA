@@ -60,12 +60,21 @@ func SandboxStatus() SBStatus {
 		Virt    bool   `json:"virt"`
 		Hyper   bool   `json:"hyper"`
 	}
-	r := raw{State: optionalFeatureState("Containers-DisposableClientVM"), Edition: regStr(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "EditionID")}
-	if c, err := wmiQuery(nsCIM, "SELECT VirtualizationFirmwareEnabled FROM Win32_Processor"); err == nil && len(c) > 0 {
-		r.Virt = toBool(c[0]["VirtualizationFirmwareEnabled"])
-	}
-	if c, err := wmiQuery(nsCIM, "SELECT HypervisorPresent FROM Win32_ComputerSystem"); err == nil && len(c) > 0 {
-		r.Hyper = toBool(c[0]["HypervisorPresent"])
+	r := raw{Edition: regStr(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "EditionID")}
+	if !strings.Contains(strings.ToLower(r.Edition), "core") { // en Windows Home no existe: no hay nada que preguntar
+		par(
+			func() { r.State, _ = optionalFeatureState("Containers-DisposableClientVM") },
+			func() {
+				if c, err := wmiQuery(nsCIM, "SELECT VirtualizationFirmwareEnabled FROM Win32_Processor"); err == nil && len(c) > 0 {
+					r.Virt = toBool(c[0]["VirtualizationFirmwareEnabled"])
+				}
+			},
+			func() {
+				if c, err := wmiQuery(nsCIM, "SELECT HypervisorPresent FROM Win32_ComputerSystem"); err == nil && len(c) > 0 {
+					r.Hyper = toBool(c[0]["HypervisorPresent"])
+				}
+			},
+		)
 	}
 	var err error
 	st := SBStatus{Busy: busy}

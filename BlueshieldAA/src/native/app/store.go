@@ -4,14 +4,16 @@ package main
 // Todo en JSON dentro de la carpeta de datos (ProgramData, o "datos" en la versión portable).
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 )
 
-const AppVersion = "5.3.0"
+const AppVersion = "5.4.0"
 const AppName = "BlueShieldAA"
 
 // Settings: lo que el usuario puede cambiar en Ajustes.
@@ -81,6 +83,7 @@ type Saved struct {
 type Store struct {
 	mu    sync.Mutex // historial y puntuaciones
 	cfgMu sync.Mutex // ajustes (Cfg): SIEMPRE con este cerrojo, nunca a pelo
+	timMu sync.Mutex // tiempos.txt
 	Dir   string
 	Cfg   Config
 	Hist  []HistEntry
@@ -154,6 +157,28 @@ func (s *Store) AddScore(v int) {
 	_ = writeJSON(s.Path("puntuacion.json"), s.Pts)
 }
 
+// AddTiming añade una línea a tiempos.txt. Cuando pasa de 256 KB se queda con la mitad final.
+func (s *Store) AddTiming(kind, name string, d time.Duration, note string) {
+	s.timMu.Lock()
+	defer s.timMu.Unlock()
+	p := s.Path("tiempos.txt")
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 256<<10 {
+		if b, err := os.ReadFile(p); err == nil {
+			b = b[len(b)/2:]
+			if i := bytes.IndexByte(b, '\n'); i >= 0 {
+				b = b[i+1:]
+			}
+			_ = os.WriteFile(p, b, 0o644)
+		}
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s | %-12s | %7.1f s | %s%s\r\n", time.Now().Format("2006-01-02 15:04:05"), kind, d.Seconds(), name, ternary(note != "", " | "+note, ""))
+}
+
 // SaveItems recibe una copia (Engine.Items devuelve copias) para no leer mientras se cambian.
 func (s *Store) SaveItems(items []*Item) {
 	_ = writeJSON(s.Path("ultimo-analisis.json"), Saved{When: time.Now(), Items: items})
@@ -184,7 +209,11 @@ func writeJSON(p string, v any) error {
 	return writeRaw(p, b)
 }
 
+var writeMu sync.Mutex // dos guardados a la vez del mismo archivo compartirían el temporal
+
 func writeRaw(p string, b []byte) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {

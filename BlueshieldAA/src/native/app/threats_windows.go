@@ -124,14 +124,14 @@ func threatHost() ThreatHost {
 		name += " " + dv
 	}
 	// la fecha del último parche, por tres vías (la más reciente gana)
-	lp := cbsLastRollup()
-	for _, d := range []string{wuLastPatch(), qfeLastPatch()} {
-		if d > lp {
-			lp = d
-		}
-	}
+	var l [3]string
+	par(func() { l[0] = cbsLastRollup() }, func() { l[1] = wuLastPatch() }, func() { l[2] = qfeLastPatch() })
+	lp := max(l[0], l[1], l[2])
 	h := ThreatHost{OS: name, Build: build, LastPatch: lp}
-	if l, err := wuPending(); err == nil {
+	// las pendientes, de la búsqueda que ya haya hecho (o esté haciendo) Actualizaciones
+	if l, ok := wuRecent(6 * time.Hour); ok {
+		h.PendingWU = len(l)
+	} else if l, err := wuOnline(); err == nil {
 		h.PendingWU = len(l)
 	}
 	// Windows 10 dejó de recibir parches el 14/10/2025 (salvo ESU, que sí trae parches nuevos)

@@ -4,10 +4,14 @@ package main
 // el árbol de carpetas con sus tamaños y responde a la interfaz. Portable (tests en Linux).
 
 import (
+	"cmp"
 	"container/heap"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -103,7 +107,8 @@ func (s *DiskScan) Scan(root string) {
 	s.Root = rn
 	s.mu.Unlock()
 
-	sem := make(chan struct{}, 24)
+	defer moreMemory()() // un disco entero son cientos de miles de nombres: sin límite estrecho
+	sem := make(chan struct{}, 32)
 	var wg sync.WaitGroup
 	var walk func(n *DNode)
 	walk = func(n *DNode) {
@@ -112,7 +117,7 @@ func (s *DiskScan) Scan(root string) {
 			return
 		}
 		sem <- struct{}{}
-		entries, err := os.ReadDir(n.Path)
+		entries, err := readDirFast(n.Path)
 		<-sem
 		s.dirs.Add(1)
 		s.cur.Store(n.Path)
@@ -126,7 +131,7 @@ func (s *DiskScan) Scan(root string) {
 				continue
 			}
 			if e.IsDir() {
-				k := &DNode{Name: e.Name(), Path: filepath.Join(n.Path, e.Name()), Parent: n}
+				k := &DNode{Name: e.Name(), Path: subPath(n.Path, e.Name()), Parent: n}
 				if fi, err := e.Info(); err == nil {
 					k.MTime = fi.ModTime().Unix()
 				}
@@ -148,15 +153,10 @@ func (s *DiskScan) Scan(root string) {
 			s.bytes.Add(sz)
 			big = append(big, DFile{e.Name(), sz, mt})
 			if sz > 50<<20 {
-				s.addTop(topFile{filepath.Join(n.Path, e.Name()), sz, mt})
+				s.addTop(topFile{subPath(n.Path, e.Name()), sz, mt})
 			}
 		}
-		sort.Slice(big, func(a, b int) bool { return big[a].Size > big[b].Size })
-		if len(big) > bigPerDir {
-			n.Rest = len(big) - bigPerDir
-			big = big[:bigPerDir]
-		}
-		n.Big = big
+		n.Big, n.Rest = topOfDir(big)
 		for _, k := range n.Kids {
 			wg.Add(1)
 			go walk(k)
@@ -175,6 +175,51 @@ func (s *DiskScan) Scan(root string) {
 		s.State = "listo"
 	}
 	s.mu.Unlock()
+}
+
+// readDirFast: como os.ReadDir pero sin ordenar por nombre (aquí da igual el orden).
+func readDirFast(p string) ([]fs.DirEntry, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.ReadDir(-1)
+}
+
+func subPath(dir, name string) string {
+	if n := len(dir); n > 0 && os.IsPathSeparator(dir[n-1]) {
+		return dir + name
+	}
+	return dir + string(os.PathSeparator) + name
+}
+
+// topOfDir se queda con los archivos más grandes de una carpeta (y suelta la memoria del resto).
+func topOfDir(big []DFile) ([]DFile, int) {
+	slices.SortFunc(big, func(a, b DFile) int { return cmp.Compare(b.Size, a.Size) })
+	if len(big) <= bigPerDir {
+		return big, 0
+	}
+	return append(make([]DFile, 0, bigPerDir), big[:bigPerDir]...), len(big) - bigPerDir
+}
+
+// baseMemLimit: memoria a partir de la cual Go recoge basura sin parar (la pone main; 0 = sin límite).
+var baseMemLimit int64
+
+// moreMemory sube el límite mientras dura un trabajo grande. Con el límite de siempre, un disco
+// con muchos archivos se pasaba más tiempo recogiendo memoria que leyendo. Al terminar se deja
+// justo por encima de lo que de verdad se está usando.
+func moreMemory() func() {
+	if baseMemLimit == 0 {
+		return func() {}
+	}
+	debug.SetMemoryLimit(2 << 30)
+	return func() {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		debug.SetMemoryLimit(max(baseMemLimit, int64(m.HeapAlloc)*3/2+64<<20))
+	}
 }
 
 func (s *DiskScan) Cancel() { s.cancel.Store(true) }
@@ -397,21 +442,52 @@ func CanDelete(path string, isDir bool) (bool, string) {
 
 // deleteInside borra el contenido de una carpeta (lo que esté en uso se queda) y mide lo liberado.
 func deleteInside(dir string, res *DeleteResult) {
-	entries, err := os.ReadDir(dir)
+	r := delTree(dir, make(chan struct{}, 8))
+	res.Freed += r.Freed
+	res.Deleted += r.Deleted
+	res.Failed += r.Failed
+	res.Errors = append(res.Errors, r.Errors...)
+}
+
+// delTree borra por ramas, hasta 8 a la vez (una caché son decenas de miles de archivos pequeños).
+func delTree(dir string, sem chan struct{}) DeleteResult {
+	var res DeleteResult
+	entries, err := readDirFast(dir)
 	if err != nil {
-		res.Failed++
-		res.Errors = append(res.Errors, filepath.Base(dir)+": "+err.Error())
-		return
+		return DeleteResult{Failed: 1, Errors: []string{filepath.Base(dir) + ": " + err.Error()}}
 	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sub := func(p string) {
+		r := delTree(p, sem)
+		if os.Remove(p) == nil {
+			r.Deleted++
+		}
+		mu.Lock()
+		res.Freed += r.Freed
+		res.Deleted += r.Deleted
+		res.Failed += r.Failed
+		res.Errors = append(res.Errors, r.Errors...)
+		mu.Unlock()
+	}
+	var freed int64
+	var deleted, failed int
 	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
+		p := subPath(dir, e.Name())
 		if strings.EqualFold(e.Name(), "desktop.ini") {
 			continue
 		}
 		if e.IsDir() && !skipEntry(e) {
-			deleteInside(p, res)
-			if os.Remove(p) == nil {
-				res.Deleted++
+			select {
+			case sem <- struct{}{}: // hay sitio: esta rama va aparte
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-sem }()
+					sub(p)
+				}()
+			default:
+				sub(p)
 			}
 			continue
 		}
@@ -422,27 +498,63 @@ func deleteInside(dir string, res *DeleteResult) {
 		if err := os.Remove(p); err != nil {
 			_ = os.Chmod(p, 0o666) // quita "solo lectura" y reintenta
 			if err2 := os.Remove(p); err2 != nil {
-				res.Failed++
+				failed++
 				continue
 			}
 		}
-		res.Deleted++
-		res.Freed += sz
+		deleted++
+		freed += sz
 	}
+	wg.Wait()
+	res.Freed += freed
+	res.Deleted += deleted
+	res.Failed += failed
+	return res
 }
 
 // dirSize mide una carpeta (para lo que se manda a la papelera).
 func dirSize(p string) int64 {
-	var n int64
-	_ = filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && !skipEntry(d) {
-			if fi, e := d.Info(); e == nil {
-				n += fi.Size()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return 0
+	}
+	if !fi.IsDir() {
+		if skipEntry(fs.FileInfoToDirEntry(fi)) {
+			return 0
+		}
+		return fi.Size()
+	}
+	var n atomic.Int64
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, _ := readDirFast(dir)
+		var own int64
+		for _, e := range entries {
+			if skipEntry(e) {
+				continue
+			}
+			if e.IsDir() {
+				sub := subPath(dir, e.Name())
+				select {
+				case sem <- struct{}{}:
+					wg.Add(1)
+					go func() { defer wg.Done(); defer func() { <-sem }(); walk(sub) }()
+				default:
+					walk(sub)
+				}
+				continue
+			}
+			if fi, err := e.Info(); err == nil {
+				own += fi.Size()
 			}
 		}
-		return nil
-	})
-	return n
+		n.Add(own)
+	}
+	walk(p)
+	wg.Wait()
+	return n.Load()
 }
 
 // ForgetPath quita del árbol lo borrado y resta su tamaño hacia arriba.
@@ -644,12 +756,7 @@ func scanTree(path, name string, parent *DNode) *DNode {
 		}
 		big = append(big, DFile{e.Name(), fi.Size(), mt})
 	}
-	sort.Slice(big, func(a, b int) bool { return big[a].Size > big[b].Size })
-	if len(big) > bigPerDir {
-		n.Rest = len(big) - bigPerDir
-		big = big[:bigPerDir]
-	}
-	n.Big = big
+	n.Big, n.Rest = topOfDir(big)
 	return n
 }
 
