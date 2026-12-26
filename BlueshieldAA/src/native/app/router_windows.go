@@ -465,7 +465,7 @@ func loadKnown(a *App) map[string]*knownDev {
 
 func saveKnown(a *App, m map[string]*knownDev) {
 	b, _ := json.MarshalIndent(m, "", " ")
-	_ = os.WriteFile(a.St.Path("dispositivos-red.json"), b, 0o600)
+	_ = writeCache(a.St.Path("dispositivos-red.json"), b)
 }
 
 // RouterSetAlias: el nombre que le pones a un aparato de tu red.

@@ -81,7 +81,7 @@ func thrLoad() {
 
 func thrSave() {
 	b, _ := json.Marshal(map[string]any{"cves": thr.cves, "epss": thr.epss, "epssAt": thr.epssAt, "known": thr.known, "source": thr.source})
-	_ = os.WriteFile(filepath.Join(thrDir(), "estado.json"), b, 0o644)
+	_ = writeCache(filepath.Join(thrDir(), "estado.json"), b)
 }
 
 // fetchKEV: catálogo de CISA; si su web no responde, el espejo oficial de CISA en GitHub.
@@ -285,7 +285,7 @@ func ThreatsRefresh(e *Engine, force bool) {
 	if needFeed {
 		if b, src, err := fetchKEV(); err == nil {
 			f, _ := ParseKEV(b)
-			_ = os.WriteFile(filepath.Join(thrDir(), "kev.json"), b, 0o644)
+			_ = writeCache(filepath.Join(thrDir(), "kev.json"), b)
 			thr.Lock()
 			thr.feed, thr.source, thr.fetched = f, src, time.Now()
 			thr.Unlock()

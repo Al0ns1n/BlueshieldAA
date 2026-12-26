@@ -1,6 +1,6 @@
 {
  "_info": "Reglas del motor de análisis de BlueShieldAA: combinaciones de comportamiento que se buscan en el código que se ejecuta. Son textos de búsqueda, no código. Se cargan al abrir el programa.",
- "version": "5.2.1",
+ "version": "5.5.0",
  "reglas": {
   "pe_inyeccion_api": [
    "virtualallocex",
@@ -474,23 +474,37 @@
    "\\appdata\\local\\temp\\msedge"
   ],
   "guardian_ordenes": [
-   "vssadmin delete shadows",
-   "vssadmin.exe delete shadows",
-   "vssadmin resize shadowstorage",
-   "wmic shadowcopy delete",
-   "shadowcopy delete",
-   "delete shadows /all",
-   "win32_shadowcopy",
-   "recoveryenabled no",
-   "bootstatuspolicy ignoreallfailures",
-   "wbadmin delete catalog",
-   "wbadmin delete systemstatebackup",
-   "wbadmin delete backup",
-   "fsutil usn deletejournal",
-   "cipher /w:",
-   "diskshadow /s",
-   "set-mppreference -disablerealtimemonitoring $true",
-   "set-mppreference -disablerealtimemonitoring 1"
+   "vssadmin + delete + shadows",
+   "vssadmin + resize + shadowstorage",
+   "wmic + shadowcopy + delete",
+   "win32_shadowcopy + .delete(|remove-wmiobject|remove-ciminstance|rwmi|deleteinstance",
+   "wbadmin + delete + catalog|systemstatebackup|backup",
+   "bcdedit + recoveryenabled + no|off|false|0",
+   "bcdedit + bootstatuspolicy + ignoreallfailures",
+   "fsutil + usn + deletejournal",
+   "cipher + /w",
+   "diskshadow + /s",
+   "diskshadow + delete + shadows",
+   "set-mppreference + -disablerealtimemonitoring + $true|1|true",
+   "delete shadows + /all"
+  ],
+  "guardian_programas": [
+   "vssadmin.exe",
+   "wmic.exe",
+   "wbadmin.exe",
+   "bcdedit.exe",
+   "diskshadow.exe",
+   "fsutil.exe",
+   "cipher.exe",
+   "powershell.exe",
+   "pwsh.exe",
+   "powershell_ise.exe",
+   "cmd.exe",
+   "wscript.exe",
+   "cscript.exe",
+   "mshta.exe",
+   "rundll32.exe",
+   "forfiles.exe"
   ],
   "contencion_bloquear": [
    "powershell.exe",

@@ -354,7 +354,7 @@ func fwSaveLocked() {
 		l = append(l, x)
 	}
 	if b, err := json.Marshal(l); err == nil {
-		_ = os.WriteFile(fw.path, b, 0o600)
+		_ = writeCache(fw.path, b)
 		fw.dirty = false
 	}
 }

@@ -325,11 +325,4 @@ func gcmOpen(key, nonce, data []byte) ([]byte, error) {
 	return g.Open(nil, nonce, data, nil)
 }
 
-func atomicWrite(p string, b []byte) error {
-	os.MkdirAll(filepath.Dir(p), 0o755)
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
-}
+func atomicWrite(p string, b []byte) error { return writeRaw(p, b) }

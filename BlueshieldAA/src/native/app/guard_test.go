@@ -3,17 +3,26 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"image/jpeg"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func TestDecoysValidos(t *testing.T) {
-	for _, n := range decoyNames {
+	for _, n := range []string{decoyName("PC1", ".docx", 0), decoyName("PC1", ".xlsx", 1), decoyName("PC1", ".pdf", 2), decoyName("PC1", ".txt", 3), decoyName("PC1", ".jpg", 4)} {
 		b := DecoyBytes(n, "PC1")
+		if !bytes.Equal(b, DecoyBytes(n, "PC1")) {
+			t.Errorf("%s no sale siempre igual", n)
+		}
+		if looksEncrypted(b) || len(b) < 500 {
+			t.Errorf("%s: %d bytes, parece cifrado %v", n, len(b), looksEncrypted(b))
+		}
 		switch filepath.Ext(n) {
 		case ".docx", ".xlsx":
 			if _, err := zip.NewReader(bytes.NewReader(b), int64(len(b))); err != nil {
@@ -35,36 +44,87 @@ func TestDecoysValidos(t *testing.T) {
 	}
 }
 
-func TestCheckDecoys(t *testing.T) {
-	d := t.TempDir()
+func putDecoys(t *testing.T, d string, exts ...string) []Decoy {
 	var list []Decoy
-	for _, n := range []string{"!0000_Presupuesto_2026.docx", "zzzz_Claves_banco.txt", "zzzz_Contrato_firmado.pdf"} {
-		p := filepath.Join(d, n)
-		os.WriteFile(p, DecoyBytes(n, "x"), 0o644)
+	for _, x := range exts {
+		p := filepath.Join(d, decoyName("M", x, 0))
+		if err := os.WriteFile(p, DecoyBytes(filepath.Base(p), "M"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		fi, _ := os.Stat(p)
-		list = append(list, Decoy{p, fi.Size(), fi.ModTime().Unix()})
+		list = append(list, Decoy{Path: p, Size: fi.Size(), MTime: fi.ModTime().UnixNano() - 1e11, V: 2})
 	}
-	if ev := CheckDecoys(list); len(ev) != 0 {
-		t.Fatalf("sin cambios: %+v", ev)
+	return list
+}
+
+func noise(n int, seed int64) []byte {
+	b := make([]byte, n)
+	rand.New(rand.NewSource(seed)).Read(b)
+	return b
+}
+
+func TestCheckDecoys(t *testing.T) {
+	list := putDecoys(t, t.TempDir(), ".docx", ".txt", ".pdf", ".xlsx", ".jpg")
+	if ev := CheckDecoys(list, "M", false); len(ev) != 0 {
+		t.Fatalf("solo ha cambiado la fecha: %+v", ev)
 	}
-	// uno borrado a mano: no es ataque
-	os.Remove(list[1].Path)
-	ev := CheckDecoys(list)
-	if len(ev) != 1 || ev[0].Kind != "borrado" || IsAttack(ev) {
-		t.Errorf("borrado suelto: %+v", ev)
+	if ev := CheckDecoys(list, "M", false); len(ev) != 0 {
+		t.Fatalf("la fecha nueva no se ha apuntado: %+v", ev)
 	}
-	// uno cifrado y renombrado: ataque
-	os.WriteFile(list[0].Path+".locked", []byte("cifrado"), 0o644)
+	one := func(i int) DecoyEvent {
+		t.Helper()
+		ev := CheckDecoys(list[i:i+1], "M", false)
+		if len(ev) != 1 {
+			t.Fatalf("señuelo %d: %+v", i, ev)
+		}
+		return ev[0]
+	}
+	// alguien abre el de texto y le añade una línea: no es un ataque
+	b, _ := os.ReadFile(list[1].Path)
+	os.WriteFile(list[1].Path, append(b, "comprar pan\r\n"...), 0o644)
+	if e := one(1); e.Kind != "modificado" || !e.Soft {
+		t.Errorf("retoque a mano: %+v", e)
+	}
+	// un programa de fotos mete una etiqueta en el JPG
+	j, _ := os.ReadFile(list[4].Path)
+	os.WriteFile(list[4].Path, append(append(append([]byte{}, j[:20]...), bytes.Repeat([]byte("exif"), 60)...), j[20:]...), 0o644)
+	if e := one(4); !e.Soft {
+		t.Errorf("etiqueta en una foto: %+v", e)
+	}
+	// cifrado en su sitio
+	d, _ := os.ReadFile(list[2].Path)
+	os.WriteFile(list[2].Path, noise(len(d), 1), 0o644)
+	if e := one(2); e.Kind != "modificado" || e.Soft {
+		t.Errorf("cifrado en su sitio: %+v", e)
+	}
+	// cifrado conservando tamaño y fecha: solo se ve leyendo el contenido
+	list[2].Size, list[2].MTime = int64(len(d)), func() int64 { fi, _ := os.Stat(list[2].Path); return fi.ModTime().UnixNano() }()
+	if len(CheckDecoys(list[2:3], "M", false)) != 0 || !IsAttack(CheckDecoys(list[2:3], "M", true)) {
+		t.Error("cifrado con la fecha original")
+	}
+	// cifrado y renombrado
+	os.WriteFile(list[0].Path+".locked", noise(900, 2), 0o644)
 	os.Remove(list[0].Path)
-	ev = CheckDecoys(list)
-	if !IsAttack(ev) || ev[0].Kind != "renombrado" {
-		t.Errorf("renombrado: %+v", ev)
+	if e := one(0); e.Kind != "renombrado" || e.Soft {
+		t.Errorf("renombrado: %+v", e)
 	}
-	// uno modificado en su sitio
-	time.Sleep(10 * time.Millisecond)
-	os.WriteFile(list[2].Path, []byte("XXXXXXXX"), 0o644)
-	if ev := CheckDecoys(list[2:]); len(ev) != 1 || ev[0].Kind != "modificado" {
-		t.Errorf("modificado: %+v", ev)
+	// renombrado a mano sin cambiar de tipo, y borrado a mano
+	os.Rename(list[3].Path, strings.TrimSuffix(list[3].Path, ".xlsx")+".copia.xlsx")
+	if e := one(3); e.Kind != "renombrado" || !e.Soft {
+		t.Errorf("renombrado a mano: %+v", e)
+	}
+	os.Remove(list[1].Path)
+	os.WriteFile(strings.TrimSuffix(list[1].Path, ".txt")+" de Ana.docx", []byte("otro documento"), 0o644)
+	if e := one(1); e.Kind != "borrado" || !e.Soft {
+		t.Errorf("borrado a mano (con otro archivo de nombre parecido): %+v", e)
+	}
+	// borrar o mover una carpeta entera no es un ataque
+	sub := filepath.Join(t.TempDir(), "Viaje")
+	os.Mkdir(sub, 0o755)
+	list = putDecoys(t, sub, ".docx", ".txt")
+	os.Rename(sub, sub+" 2025")
+	if ev := CheckDecoys(list, "M", false); len(ev) != 2 || ev[0].Kind != "movido" || IsAttack(ev) {
+		t.Errorf("carpeta movida: %+v", ev)
 	}
 }
 
@@ -75,8 +135,35 @@ func TestRansomCommandYContencion(t *testing.T) {
 	if RansomCommand(`bcdedit /set {default} recoveryenabled No`) == "" {
 		t.Error("bcdedit")
 	}
-	if RansomCommand(`vssadmin list shadows`) != "" {
-		t.Error("listar no es ataque")
+	ps := func(c string) string { // powershell -EncodedCommand
+		var b []byte
+		for _, r := range utf16.Encode([]rune(c)) {
+			b = append(b, byte(r), byte(r>>8))
+		}
+		return base64.StdEncoding.EncodeToString(b)
+	}
+	for _, c := range []string{
+		`"C:\Windows\System32\vssadmin.exe" delete shadows /for=C: /oldest`, `"vssadmin.exe" Delete Shadows /Quiet /All`, `"vssadmin.EXE" resize shadowstorage /for=c: /on=c: /maxsize=401MB`,
+		`C:\Windows\SysNative\vssadmin.exe resize shadowstorage /for=c: /maxsize=401MB`, `wmic.exe SHADOWCOPY DELETE /nointeractive`, `wmic shadowcopy where "ID like '%'" delete`,
+		`powershell Get-WmiObject Win32_Shadowcopy | ForEach-Object {$_.Delete();}`, `powershell "Get-CimInstance Win32_ShadowCopy | Remove-CimInstance"`,
+		`powershell.exe -NoP -enc ` + ps(`Get-WmiObject Win32_Shadowcopy | Remove-WmiObject`), `powershell -e ` + ps(`vssadmin delete shadows /all /quiet`),
+		`"bcdedit.exe" /set "{default}" recoveryenabled No`, `bcdedit /set {current} bootstatuspolicy ignoreallfailures`, `"wbadmin.exe" delete catalog -quiet`, `wbadmin DELETE SYSTEMSTATEBACKUP -keepVersions:0`,
+		`cmd.exe /c "vss^admin del^ete shad^ows /all /quiet & bcdedit /set {default} recoveryenabled no"`, `fsutil.exe usn deletejournal /D C:`, `cipher /w:C:\`, `diskshadow.exe /s c:\x.txt`,
+	} {
+		if RansomCommand(c) == "" {
+			t.Errorf("no se reconoce: %s", c)
+		}
+	}
+	for _, c := range []string{
+		`vssadmin list shadows`, `powershell Get-CimInstance Win32_ShadowCopy | Select DeviceObject`, `wmic shadowcopy list brief`, `bcdedit /enum`, `bcdedit /set {default} recoveryenabled yes`, `wbadmin get versions`,
+		`fsutil usn queryjournal C:`, `cipher /e C:\Docs`, `powershell -e ` + ps(`Get-Date`), `cmd /c dir C:\Users`, `powershell -ExecutionPolicy Bypass -File C:\x.ps1`, `wmic diskdrive get status`, ``,
+	} {
+		if k := RansomCommand(c); k != "" {
+			t.Errorf("orden normal tomada por ataque (%s): %s", k, c)
+		}
+	}
+	if RansomTool("chrome.exe") || RansomTool("notepad.exe") || !RansomTool("VSSADMIN.EXE") || !RansomTool("cmd.exe") {
+		t.Error("herramientas que se vigilan")
 	}
 	cfg := &GuardConfig{InstallDir: `C:\Program Files\BlueShieldAA`}
 	cases := []struct {
@@ -91,6 +178,13 @@ func TestRansomCommandYContencion(t *testing.T) {
 		{"BlueShieldAA.exe", `C:\Program Files\BlueShieldAA\BlueShieldAA.exe`, "Sin firmar", "", false, true},
 		{"cifrador.exe", `C:\Users\a\AppData\Local\Temp\cifrador.exe`, "Sin firmar", "", false, false},
 		{"csrss.exe", "", "", "", false, true},
+		{"svchost.exe", `C:\Windows\System32\svchost.exe`, "Sin firmar", "", false, true},
+		{"svchost.exe", `C:\Windows\Temp\svchost.exe`, "Sin firmar", "", false, false},
+		{"svchost.exe", `C:\Users\a\windows\system32\svchost.exe`, "Sin firmar", "", false, false},
+		{"notcsrss.exe", `C:\Windows\System32\notcsrss.exe`, "Sin firmar", "", false, false},
+		{"SearchHost.exe", `C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe`, "Sin firmar", "", false, true},
+		{"ia.exe", `C:\Users\a\ia.exe`, "Firmado", "Intelligent Tools Ltd", false, false},
+		{"igfx.exe", `C:\Windows\System32\DriverStore\igfx.exe`, "Firmado", "Intel(R) Corporation", false, true},
 	}
 	for _, c := range cases {
 		if got := AllowedInLockdown(c.n, c.p, c.s, c.c, cfg, c.us); got != c.want {

@@ -1,6 +1,43 @@
 BlueShieldAA - notas de versión
 ================================
 
+5.5.0 (26/12/2026) - Anti-ransomware mucho más rápido y menos gasto en reposo
+-----------------------------------------------------------------------------
+NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.
+Anti-ransomware (solo en la versión instalada; viene apagado y empieza en simulacro, que solo avisa)
+- Detecta el cifrado masivo aunque no se toque ninguna trampa: Windows avisa al instante de cada
+  cambio y, si en unos segundos varios documentos dejan de poder leerse, salta. Copiar, renombrar,
+  comprimir, descargar o borrar archivos no cuenta.
+- Las trampas tienen nombres distintos en cada equipo y también están en las subcarpetas donde
+  guardas documentos. Se saltan las carpetas de programas y de proyectos de programación.
+- Primero congela a los programas que más escribían y luego mira quién ha sido. A la cuarentena solo
+  va el archivo de un programa sin firma; a uno firmado se lo detiene, pero su archivo no se toca.
+- Reconoce las órdenes que borran las copias de seguridad escritas de otras formas (con comillas,
+  por PowerShell, codificadas…) y las busca 10 veces por segundo (antes, 4). Consultar las copias o
+  buscar esas palabras en el navegador ya no se confunde con un ataque.
+- Menos falsas alarmas: borrar o mover una carpeta, renombrar una trampa o ponerle una etiqueta a
+  una foto ya no pone el equipo en contención.
+- Un programa ya no puede pasar por «Microsoft» o por «Intel» escribiéndolo en sus propiedades:
+  manda el certificado con el que está firmado.
+- Nunca se escribe encima de un archivo tuyo que se llame igual que una trampa, y los discos USB que
+  Windows presenta como fijos ya no se tocan.
+- En pruebas con un cifrador inofensivo en un Windows simulado (450 archivos, modo «Contener»), se
+  pierden entre 5 y 41 archivos según el caso. Con la 5.4.0 eran entre 43 y los 450.
+- Lo que NO hace: recuperar archivos ya cifrados, vigilar OneDrive o la red, ni resistir a un virus
+  con permisos de administrador. Haz copias en un disco que desconectes.
+Menos consumo
+- Con la ventana abierta y quieta, los dibujos del análisis seguían moviéndose sin verse. Ahora solo
+  se anima lo que está a la vista.
+- El guardián ya no reescribe su archivo de estado cada 2 segundos.
+Fallos corregidos
+- Botones como «Desactivar» u «Ocultar este aviso» se veían pálidos y parpadeaban.
+- Si se iba la luz mientras se guardaban los ajustes, se podían perder. Ahora se escriben del todo
+  antes de sustituir a los anteriores y se guarda una copia de los importantes.
+- La ventana y el guardián podían estorbarse al guardar a la vez y perder un incidente.
+Instalador
+- Espera justo lo necesario a que se cierre la versión anterior y, si algo falla al copiar, deja la
+  que había. Enseña su tamaño en «Aplicaciones instaladas» y se ve nítido con la pantalla ampliada.
+
 5.4.0 (24/12/2026) - Todo lo que puede ir a la vez, va a la vez
 ---------------------------------------------------------------
 NO ESTÁ PROBADO EN UN WINDOWS REAL Y NO ESTÁ FIRMADO DIGITALMENTE.

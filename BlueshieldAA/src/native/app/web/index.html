@@ -876,8 +876,8 @@ html.tdark .st,html.tdark .tag,html.tdark .conf{box-shadow:inset 0 1px 0 rgba(25
 @keyframes shieldbreath{50%{transform:scale(1.04);opacity:.85}}
 @keyframes shchk{0%{stroke-dashoffset:50}40%,100%{stroke-dashoffset:0}}
 /* copias del monitor */
-.ghost{opacity:.35;animation:ghost 2.4s ease-out infinite;filter:drop-shadow(0 0 3px var(--mc)) sepia(.6) saturate(2.2)}
-.ghost.g2{animation-delay:.25s}
+.m-restore .ghost{opacity:.35;animation:ghost 2.4s ease-out infinite;filter:drop-shadow(0 0 3px var(--mc)) sepia(.6) saturate(2.2)}
+.m-restore .ghost.g2{animation-delay:.25s}
 .ghost-scr{fill:rgba(251,191,36,.18);stroke:rgba(251,191,36,.6);stroke-width:.8}
 @keyframes ghost{0%{opacity:0;transform:translate(6px,3.5px)}35%{opacity:.7}70%,100%{opacity:.35;transform:none}}
 #pcMon .ghost-scr{display:inline}
@@ -1962,6 +1962,8 @@ html.tdark .ev-sv.g{color:#4ade80}html.tdark .ev-sv.a{color:#fbbf24}html.tdark .
 /* ventana baja: la escena y la consola encogen para que no se tapen las tareas */
 @media (max-height:780px){.sc-term{height:150px}.isostage{zoom:.8}.sc-blips{max-height:62px;overflow:hidden}}
 @media (max-height:690px){.sc-term{height:112px;margin-bottom:14px}.isostage{zoom:.62}.sc-mid{gap:5px}.sc-blips{max-height:30px}}
+/* ---- 5.5.0 ---- */
+#rwCt:empty{display:none}
 
 </style>
 </head>
@@ -2256,7 +2258,7 @@ async function rpClean(){
   try { const r = await caRestoreClean(); toast(r.err ? 'No se han podido borrar: ' + esc(r.err) : `Borrado(s) ${r.n} punto(s) de restauración`); } catch (e) {}
   $('#rpBtn').disabled = false; rpLoad();
 }
-function closeModal(){ $('#modal').classList.remove('on'); }
+function closeModal(){ $('#modal').classList.remove('on'); svgIdle(); }
 
 const CVE_SEV = {CRITICAL:['Crítica','#b91c1c'], HIGH:['Alta','#c2410c'], MEDIUM:['Media','#a16207'], LOW:['Baja','#15803d'], NONE:['Ninguna','#64748b']};
 function firstProd(a){ const i = a.indexOf(' ('); return i > 0 ? a.slice(0, i) : a; }
@@ -2430,7 +2432,7 @@ const TABS = [
   {id:'activity', t:'Historial', i:'clock', sub:[['history','Actualizaciones'],['log','Registro']]}];
 const TITLES = {evlive:'Visor de eventos', router:'Router y Wi-Fi', fw:'Cortafuegos', mail:'Bandeja de correo', mailsites:'Sitios y suscripciones', mailacc:'Cuentas de correo', threats:'Amenazas en vivo', procs:'Procesos en marcha', ransom:'Anti-ransomware', scanfile:'Analizar un archivo', leaks:'Contraseñas y correos filtrados', accounts:'Mis cuentas', diag:'Diagnóstico de rendimiento', updates:'Actualizaciones', protect:'Ajustes de seguridad', hw:'Hardware', changes:'Cambios en el equipo', net:'Exposición de red y ataques', clean:'Limpieza', apps:'Aplicaciones', pentest:'Auditoría de seguridad (pentest)',
   history:'Actualizaciones hechas', log:'Registro técnico', settings:'Ajustes', events:'Avisos importantes de eventos', tools:'Herramientas', traffic:'Tráfico de red en vivo'};
-const SUBS = {evlive:'Todo lo que va apuntando Windows, en directo: sistema, programas, seguridad, Defender, Windows Update, cortafuegos, PowerShell y escritorio remoto. Con una explicación en español de los eventos más habituales y si son graves o no.', router:'Revisa tu router y tu Wi-Fi como lo haría un auditor: cifrado, puertos abiertos, UPnP, DNS, fallos conocidos de la marca y qué aparatos hay en tu red. Solo mira: no cambia nada ni prueba contraseñas.', fw:'Qué programas se conectan a Internet. Solo avisa si hay un motivo: un servidor de malware conocido, un programa sin firmar en una carpeta rara o una herramienta que usa el malware. Bloquea con un clic o corta Internet entero si algo va mal.', mail:'Los correos de todas tus cuentas juntos. Se muestran sin cargar imágenes, para que nadie sepa cuándo los abres.', mailsites:'En qué sitios estás registrado según tu correo, y de cuáles recibes publicidad. Date de baja de golpe, conservando si quieres los avisos de tus cuentas.', mailacc:'Tus cuentas de correo. Las contraseñas se guardan cifradas con tu contraseña maestra y no salen de este equipo.', threats:'Los fallos que los atacantes están explotando ahora mismo en el mundo, comprobados contra la versión exacta de tus programas y de Windows.', clean:'Mira qué ocupa tu disco, qué se puede borrar sin miedo y qué conviene revisar antes.', procs:'Lo que se está ejecutando ahora en el equipo: quién lo lanzó, si está firmado, si usa la red y lo que merece la pena revisar.', ransom:'Documentos trampa, órdenes previas al cifrado y un modo contención que pone el equipo en cuarentena.', scanfile:'Revisa por dentro un archivo sospechoso sin abrirlo y aíslalo en cuarentena si es peligroso.', accounts:'Tus cuentas de Google, Microsoft y otras que hay en este equipo, y dónde y desde qué dispositivos se ha entrado en ellas.', leaks:'Comprueba si una contraseña o un correo aparecen en filtraciones de datos públicas, con las bases de Have I Been Pwned y XposedOrNot.', diag:'Procesador, memoria, discos, red, gráfica y procesos en tiempo real, con historial y análisis automático de lo que frena el equipo.', updates:'Programas, Windows Update y herramientas de desarrollo con versión nueva, y programas con fallos conocidos (CVE). Lo que corrige fallos de seguridad va primero.', protect:'Antivirus, firewall, cifrado, cuentas, ajustes que usaría un atacante, extensiones del navegador, contraseñas a la vista y copias de seguridad.', hw:'Lo que lleva dentro tu equipo y todo lo que tiene conectado (ratón, teclado, cascos, pantallas, USB, Bluetooth), con su estado.', changes:'Lo nuevo respecto a la última foto aprobada del equipo. Acepta lo que reconozcas; investiga lo que no.',
+const SUBS = {evlive:'Todo lo que va apuntando Windows, en directo: sistema, programas, seguridad, Defender, Windows Update, cortafuegos, PowerShell y escritorio remoto. Con una explicación en español de los eventos más habituales y si son graves o no.', router:'Revisa tu router y tu Wi-Fi como lo haría un auditor: cifrado, puertos abiertos, UPnP, DNS, fallos conocidos de la marca y qué aparatos hay en tu red. Solo mira: no cambia nada ni prueba contraseñas.', fw:'Qué programas se conectan a Internet. Solo avisa si hay un motivo: un servidor de malware conocido, un programa sin firmar en una carpeta rara o una herramienta que usa el malware. Bloquea con un clic o corta Internet entero si algo va mal.', mail:'Los correos de todas tus cuentas juntos. Se muestran sin cargar imágenes, para que nadie sepa cuándo los abres.', mailsites:'En qué sitios estás registrado según tu correo, y de cuáles recibes publicidad. Date de baja de golpe, conservando si quieres los avisos de tus cuentas.', mailacc:'Tus cuentas de correo. Las contraseñas se guardan cifradas con tu contraseña maestra y no salen de este equipo.', threats:'Los fallos que los atacantes están explotando ahora mismo en el mundo, comprobados contra la versión exacta de tus programas y de Windows.', clean:'Mira qué ocupa tu disco, qué se puede borrar sin miedo y qué conviene revisar antes.', procs:'Lo que se está ejecutando ahora en el equipo: quién lo lanzó, si está firmado, si usa la red y lo que merece la pena revisar.', ransom:'Documentos trampa, detección de cifrado masivo y un modo contención que pone el equipo en cuarentena.', scanfile:'Revisa por dentro un archivo sospechoso sin abrirlo y aíslalo en cuarentena si es peligroso.', accounts:'Tus cuentas de Google, Microsoft y otras que hay en este equipo, y dónde y desde qué dispositivos se ha entrado en ellas.', leaks:'Comprueba si una contraseña o un correo aparecen en filtraciones de datos públicas, con las bases de Have I Been Pwned y XposedOrNot.', diag:'Procesador, memoria, discos, red, gráfica y procesos en tiempo real, con historial y análisis automático de lo que frena el equipo.', updates:'Programas, Windows Update y herramientas de desarrollo con versión nueva, y programas con fallos conocidos (CVE). Lo que corrige fallos de seguridad va primero.', protect:'Antivirus, firewall, cifrado, cuentas, ajustes que usaría un atacante, extensiones del navegador, contraseñas a la vista y copias de seguridad.', hw:'Lo que lleva dentro tu equipo y todo lo que tiene conectado (ratón, teclado, cascos, pantallas, USB, Bluetooth), con su estado.', changes:'Lo nuevo respecto a la última foto aprobada del equipo. Acepta lo que reconozcas; investiga lo que no.',
   net:'Puertos abiertos, accesos remotos e intentos de intrusión.',
   apps:'Todo lo instalado en el equipo: programas, componentes y apps de Microsoft Store. Con tamaño, fecha y si hay versión nueva.',
   pentest:'Lo que encontraría un atacante: escalada de privilegios, robo de credenciales, movimiento lateral y servicios expuestos.',
@@ -3511,17 +3513,20 @@ function ransomPage(){
     <div class="card rw-card">
       <h3>Cómo lo detecta</h3>
       <div class="rw-steps">
-        <div><span class="n">1</span><b>Documentos trampa ocultos</b><span>Cinco documentos ocultos de aspecto real (Word, Excel, PDF, texto y una foto) en el Escritorio, Documentos, Imágenes y Descargas de cada usuario, en Documentos públicos y en la raíz de los discos de datos. Nunca en OneDrive, SharePoint, otras nubes, la red, USB ni en el perfil .adm. Sus nombres quedan los primeros y los últimos de la carpeta, que es por donde empieza a cifrar un ransomware.</span></div>
-        <div><span class="n">2</span><b>Órdenes que se lanzan antes de cifrar</b><span>Borrar las instantáneas de Windows, desactivar la recuperación o borrar las copias de seguridad. Se cortan siempre (también en simulacro) y, si las ha lanzado un programa que no es de Microsoft, se considera un ataque.</span></div>
-        <div><span class="n">3</span><b>Un guardián desde que arranca Windows</b><span>Una tarea programada como SYSTEM revisa los señuelos cada medio segundo y los procesos nuevos cada cuarto de segundo, aunque la ventana esté cerrada. Para averiguar el culpable mira qué programas estaban escribiendo en disco en ese instante.</span></div>
+        <div><span class="n">1</span><b>Documentos trampa ocultos</b><span>Cinco documentos ocultos de aspecto real en el Escritorio, Documentos, Imágenes y Descargas de cada usuario, en Documentos públicos y en la raíz de los discos de datos, y uno más en las subcarpetas donde guardas documentos. Los nombres son distintos en cada equipo, para que un virus no sepa cuáles saltarse. Nunca en OneDrive, otras nubes, la red ni USB.</span></div>
+        <div><span class="n">2</span><b>Cifrado masivo</b><span>Windows avisa al instante de cada cambio en esas carpetas. Si en unos segundos varios documentos dejan de poder leerse, salta aunque no se haya tocado ninguna trampa. Copiar, renombrar, comprimir o borrar archivos no cuenta.</span></div>
+        <div><span class="n">3</span><b>Órdenes que se lanzan antes de cifrar</b><span>Borrar las instantáneas de Windows, desactivar la recuperación o borrar las copias de seguridad. Se cortan siempre (también en simulacro) y, si las ha lanzado un programa que no es de Microsoft, se considera un ataque.</span></div>
+        <div><span class="n">4</span><b>Un guardián desde que arranca Windows</b><span>Una tarea programada como SYSTEM vigila aunque la ventana esté cerrada. Al saltar, primero congela a los programas que más escribían y luego mira su firma: solo va a la cuarentena el archivo de un programa sin firma. A uno firmado se lo detiene, pero no se toca su archivo.</span></div>
       </div>
     </div>
     <div class="card rw-card"><div class="rw-h"><div><h3>Carpetas protegidas</h3><p class="rw-sub">Se eligen solas y se revisan cada 10 minutos (usuarios o discos nuevos). Puedes añadir otras carpetas locales; las de OneDrive, SharePoint, otras nubes, la red o un USB no se admiten.</p></div>
       <button class="btn" onclick="rwAddFolder()"><i class="ic">${ic('folder')}</i>Añadir carpeta…</button></div>
       <div id="rwFolders"></div></div>
     <div class="card rw-card"><div class="rw-h"><h3>Incidentes</h3><button class="btn sm ghost" onclick="rwShowLog()"><i class="ic">${ic('file')}</i>Registro del guardián</button></div><div id="rwInc"></div></div>
+    <div class="card rw-card"><h3>Lo que no puede hacer</h3><p class="rw-sub">No recupera archivos ya cifrados, y un ataque real puede estropear unos cuantos antes de que se pare. No vigila OneDrive ni la red, y un virus con permisos de administrador podría apagarlo. Lo que de verdad te salva es una copia de seguridad en un disco que desconectes después, además de Microsoft Defender.</p></div>
   </div></div>`;
 }
+function rwFolders(s){ return (s.folders || []).reduce((n, f) => n + 1 + (f.subs || 0), 0); }
 function rwInit(){ RW.chkAt = 0; rwLoad(); clearInterval(RW.t); RW.t = setInterval(() => { if (S.page === 'ransom') rwLoad(); else clearInterval(RW.t); }, 3000); }
 async function rwLoad(){
   RW.s = await caDecoyStatus();
@@ -3542,7 +3547,7 @@ function rwRender(){
   const state = s.portable ? ['off', 'shield', 'Solo en la versión instalada', 'El anti-ransomware necesita un guardián que arranque con Windows como SYSTEM, y eso solo lo tiene BlueShieldAA instalado. La versión portable no deja nada funcionando en el equipo.']
     : contained ? ['bad', 'lock', 'Equipo en modo contención', 'Solo se ejecuta Windows, la red está cortada y los servicios que comparten el equipo están parados. Mira arriba cómo salir.']
     : !s.enabled ? ['off', 'shield', 'Protección desactivada', 'Al activarla se ponen los documentos trampa y arranca el guardián. Empieza en modo simulacro: solo avisa.']
-    : s.running ? ['ok', 'shield', sim ? 'Vigilando · modo simulacro' : 'Protegido · modo contención', `${s.decoys} documentos trampa en ${(s.folders || []).length} carpetas · guardián ${s.guardVersion || ''} activo ${rwAgo(s.beat)}`]
+    : s.running ? [sim ? 'warn' : 'ok', 'shield', sim ? 'Vigilando, pero solo avisa (simulacro)' : 'Protegido · modo contención', `${sim ? 'En simulacro no se detiene ningún ataque. Cuando veas que no da falsas alarmas, pasa a «Contener». · ' : ''}${s.decoys} documentos trampa en ${rwFolders(s)} carpetas · guardián ${s.guardVersion || ''} activo ${rwAgo(s.beat)}`]
     : ['warn', 'alert', 'El guardián no está en marcha', s.task ? 'La tarea programada existe pero el guardián no responde. Pulsa «Reiniciar el guardián».' : 'Falta la tarea programada del guardián. Pulsa «Reiniciar el guardián».'];
   const bad = contained || open.some(i => i.kind === 'ataque' || i.kind === 'orden');
   $('#rwHero').className = 'card rw-hero ' + (bad ? 'bad' : state[0]);
@@ -3554,19 +3559,19 @@ function rwRender(){
       : `<button class="btn pri" ${RW.busy ? 'disabled' : ''} onclick="rwEnable(true)"><i class="ic">${ic('shield')}</i>Activar en simulacro</button>`}</div>`;
   $('#rwMode').innerHTML = `<div class="rw-modes">
     <button class="rw-m ${sim ? 'on' : ''}" ${contained ? 'disabled' : ''} onclick="rwSetMode('simulacro')"><b><i class="ic">${ic('bell')}</i>Simulacro</b><span>Solo avisa en pantalla y apunta lo que habría hecho. No detiene nada ni corta la red.</span></button>
-    <button class="rw-m ${!sim ? 'on' : ''} danger" ${contained ? 'disabled' : ''} onclick="rwSetMode('contener')"><b><i class="ic">${ic('lock')}</i>Contener</b><span>Congela al culpable y pone el equipo en cuarentena hasta que lo liberes desde aquí. Se mantiene aunque reinicies.</span></button></div>`;
+    <button class="rw-m ${!sim ? 'on' : ''} danger" ${contained ? 'disabled' : ''} onclick="rwSetMode('contener')"><b><i class="ic">${ic('lock')}</i>Contener</b><span>Detiene al culpable y pone el equipo en cuarentena hasta que lo liberes desde aquí. Se mantiene aunque reinicies.</span></button></div>`;
   const sw = (k, t, d) => `<div class="sw ${s[k] ? 'on' : ''} ${sim ? 'dim' : ''}" onclick="rwOpt(${jsq(k)})"><div class="track"></div><div><b>${t}</b><small>${d}</small></div></div>`;
-  $('#rwOpts').innerHTML = `<p class="rw-sub" style="margin:0">${sim ? 'En simulacro estas opciones solo se apuntan («habría cerrado…»). Se aplican al pasar a «Contener».' : 'En la contención, además de congelar y poner en cuarentena el programa culpable:'}</p>`
+  $('#rwOpts').innerHTML = `<p class="rw-sub" style="margin:0">${sim ? 'En simulacro estas opciones solo se apuntan («habría cerrado…»). Se aplican al pasar a «Contener».' : 'En la contención, además de detener al programa culpable:'}</p>`
     + sw('lockdown', 'Dejar ejecutar solo Windows', 'Se cierra al momento todo lo que no esté firmado por Microsoft (salvo BlueShieldAA, tu antivirus y los controladores de Intel, AMD, NVIDIA o Realtek), y también PowerShell, cmd, wscript, mshta, vssadmin, wmic, bcdedit y otras herramientas que usa el ransomware. El escritorio, el Explorador, Office y Defender siguen funcionando.')
     + sw('isolate', 'Cortar la red', 'Bloquea toda la red con el cortafuegos de Windows (se guarda antes tu configuración para dejarla tal cual). Así no cifra carpetas compartidas ni recibe órdenes de fuera.')
     + sw('stopSvc', 'Parar los servicios que comparten el equipo', 'Compartir archivos (SMB), Escritorio remoto, WinRM, Registro remoto, SSH… y los servicios que no son de Microsoft. Se apunta cómo estaban para devolverlos igual.');
   const custom = (s.custom || []).map(x => x.toLowerCase());
   const fl = s.folders || [];
   $('#rwFolders').innerHTML = (s.errors || []).map(e => `<div class="rw-err"><i class="ic">${ic('alert')}</i>${esc(e)}</div>`).join('') + (fl.length
-    ? `<div class="rw-fl">${fl.map(f => `<div class="rw-f"><i class="ic">${ic('folder')}</i><span>${esc(f.path)}</span><em>${f.n} señuelo${f.n === 1 ? '' : 's'}</em>${custom.includes(f.path.toLowerCase()) ? `<button class="btn sm ghost" onclick="rwRemoveFolder(${jsq(f.path)})">Quitar</button>` : ''}</div>`).join('')}</div>`
+    ? `<div class="rw-fl">${fl.map(f => `<div class="rw-f"><i class="ic">${ic('folder')}</i><span title="${esc((f.names || []).join('\n'))}">${esc(f.path)}</span><em>${f.n} señuelo${f.n === 1 ? '' : 's'}${f.subs ? ` + ${f.subs} en subcarpetas` : ''}</em>${custom.includes(f.path.toLowerCase()) ? `<button class="btn sm ghost" onclick="rwRemoveFolder(${jsq(f.path)})">Quitar</button>` : ''}</div>`).join('')}</div>`
     : `<div class="rw-empty">${s.enabled ? 'Poniendo los señuelos…' : 'Se mostrarán al activar la protección.'}</div>`);
   const inc = s.incidents || [];
-  const KIND = {ataque: ['bad', 'Posible ransomware'], orden: ['bad', 'Orden de ransomware cortada'], aviso: ['warn', 'Documento trampa borrado'], prueba: ['test', 'Prueba superada']};
+  const KIND = {ataque: ['bad', 'Posible ransomware'], orden: ['bad', 'Orden de ransomware cortada'], aviso: ['warn', 'Documento trampa cambiado o borrado'], prueba: ['test', 'Prueba superada']};
   $('#rwInc').innerHTML = inc.length ? `<div class="rw-il">${inc.map(i => {
       const k = KIND[i.kind] || ['warn', i.kind];
       const cls = i.resolved ? 'done' : k[0];
@@ -3580,7 +3585,7 @@ function rwRender(){
           <div><span>${i.simulated ? 'Habría parado' : 'Red'}</span><b>${i.simulated ? (i.wouldStop || []).length + ' servicios' : i.isolated ? 'cortada' : 'sin cambios'}</b></div>
           <div><span>Modo</span><b>${i.simulated ? 'solo aviso' : 'contención'}</b></div>
         </div>`}
-        ${cul.map(x => `<div class="rw-cul"><code class="rw-path">${esc(x.path || x.name)}</code><small>${esc(x.why)}</small></div>`).join('')}
+        ${cul.map(x => `<div class="rw-cul"><code class="rw-path">${esc(x.path || x.name)}</code><small>${esc(x.why)}${i.simulated ? '' : x.quarantined ? '. Está en cuarentena: si es un programa tuyo, lo puedes devolver desde «Analizar archivo».' : '. Se ha detenido; su archivo no se ha tocado.'}</small></div>`).join('')}
         <details><summary>Detalles</summary>${(i.files || []).map(f => `<code class="rw-path">${esc(f)}</code>`).join('')}${(i.newNames || []).length ? `<p>Renombrados como: ${i.newNames.map(esc).join(', ')}</p>` : ''}
           ${(i.wouldKill || []).length ? `<p><b>Habría cerrado:</b></p>${i.wouldKill.map(x => `<code class="rw-path">${esc(x)}</code>`).join('')}` : ''}
           ${(i.wouldStop || []).length ? `<p><b>Habría parado:</b> ${i.wouldStop.map(esc).join(', ')}</p>` : ''}</details>
@@ -3654,14 +3659,14 @@ function rwSetMode(m){
   const s = RW.s; if (!s || s.mode === m) return;
   if (m === 'simulacro') { caGuardMode(m).then(() => { toast('Modo simulacro: solo avisará.'); rwLoad(); }); return; }
   modal('Pasar a modo contención', `<p style="margin-top:0">Si el guardián detecta un ataque, <b>este equipo</b> quedará en cuarentena hasta que lo liberes desde aquí:</p>
-    <ul class="ct-ul"><li>Se congela y se pone en cuarentena el programa culpable.</li>${s.lockdown ? '<li>Solo podrán ejecutarse programas de Windows: se cerrará todo lo demás, también lo que tengas abierto sin guardar.</li>' : ''}${s.isolate ? '<li>Se corta toda la red (también Internet).</li>' : ''}${s.stopSvc ? '<li>Se paran la compartición de archivos, el Escritorio remoto y los servicios que no son de Microsoft.</li>' : ''}<li>Se mantiene aunque reinicies.</li></ul>
+    <ul class="ct-ul"><li>Se detiene el programa culpable y, si no tiene firma digital, su archivo va a la cuarentena.</li>${s.lockdown ? '<li>Solo podrán ejecutarse programas de Windows: se cerrará todo lo demás, también lo que tengas abierto sin guardar.</li>' : ''}${s.isolate ? '<li>Se corta toda la red (también Internet).</li>' : ''}${s.stopSvc ? '<li>Se paran la compartición de archivos, el Escritorio remoto y los servicios que no son de Microsoft.</li>' : ''}<li>Se mantiene aunque reinicies.</li></ul>
     <p>Solo afecta a este equipo. Si algo fallara, <b>desbloquear.cmd</b> (en la carpeta del programa, como administrador) lo quita todo.</p>
     <p class="rw-sub">Recomendado: déjalo antes unos días en simulacro y revisa que no salen avisos falsos.</p>`,
     [{t:'Cancelar'}, {t:'Pasar a contener', c:'pri', f: async () => { const r = await caGuardMode('contener'); toast(r ? esc(r) : 'Modo contención activado.'); rwLoad(); }}]);
 }
 async function rwOpt(k){ const s = RW.s; if (!s) return; s[k] = !s[k]; rwRender(); const m = await caDecoyOptions(!!s.isolate, !!s.stopSvc, !!s.lockdown); if (m) toast(esc(m)); }
 function rwAddFolder(){
-  modal('Añadir una carpeta', `<p style="margin-top:0">Se pondrán 5 documentos trampa ocultos en la carpeta que elijas.</p>
+  modal('Añadir una carpeta', `<p style="margin-top:0">Se pondrán documentos trampa ocultos en la carpeta que elijas y en sus subcarpetas con documentos, y se vigilará si algo empieza a cifrarla.</p>
     <p>Tiene que ser una carpeta <b>local de este equipo</b>. Las de OneDrive, SharePoint, otras nubes (Google Drive, Dropbox…), unidades de red o USB se rechazan, para que los señuelos nunca salgan del equipo ni lleguen a otros.</p>`,
     [{t:'Cancelar'}, {t:'Elegir carpeta…', c:'pri', f: rwAddFolderGo}]);
 }
@@ -3669,7 +3674,7 @@ async function rwAddFolderGo(){ const p = await caDecoyAddFolder(); if (p && p.s
 async function rwRemoveFolder(p){ await caDecoyRemoveFolder(p); toast('Carpeta quitada.'); setTimeout(rwLoad, 2500); }
 function rwTest(){
   modal('Probar la protección', `<p style="margin-top:0">El guardián añadirá un salto de línea a <b>un solo documento trampa</b> de texto de una carpeta local y comprobará que lo detecta.</p>
-    <ul class="ct-ul"><li>Siempre es un simulacro, aunque estés en modo «Contener»: no se cierra nada ni se corta la red.</li><li>Verás un aviso en pantalla y aquí, lo que <b>habría hecho</b>: qué programas habría cerrado y qué servicios habría parado.</li><li>El señuelo se sustituye por uno nuevo.</li></ul>`, [{t:'Cancelar'}, {t:'Probar', c:'pri', f: rwTestGo}]);
+    <ul class="ct-ul"><li>Siempre es un simulacro, aunque estés en modo «Contener»: no se cierra nada ni se corta la red.</li><li>Verás un aviso en pantalla y aquí, lo que <b>habría hecho</b>: qué programas habría cerrado y qué servicios habría parado.</li><li>El señuelo se vuelve a dejar como estaba.</li></ul>`, [{t:'Cancelar'}, {t:'Probar', c:'pri', f: rwTestGo}]);
 }
 async function rwTestGo(){
   const m = await caDecoyTest();
@@ -3692,6 +3697,7 @@ setTimeout(ctPoll, 2000); setInterval(ctPoll, 15000);
 function faAnalyzeFromRansom(p){ showPage('scanfile'); setTimeout(() => faAnalyze(p), 200); }
 
 function showPage(p, keepChip){
+  setTimeout(svgIdle, 60); // lo que se deja de ver se para; lo que aparece se pone en marcha
   if (S.page !== p) { S.sel = null; setTimeout(() => { const pg = $('#p-' + (PAGE_ALIAS[p] || p)) || document.querySelector('.page.on'); if (pg) { pg.classList.add('pg-enter'); clearTimeout(pg._pe); pg._pe = setTimeout(() => pg.classList.remove('pg-enter'), 900); } }, 0); }
   if (S.page !== p) S.sel = null;
   p = PAGE_ALIAS[p] || p;
@@ -6159,6 +6165,7 @@ function scanner(show){
   SC.on = show;
   el.classList.toggle('on', show);
   if (show) { $('#scHost').textContent = (S.init && S.init.computer || '') ; if (!SC.scene) scScene('scan'); if (!SC.on2) scRingReset(); SC.on2 = true; scStart(); } else { scStop(); SC.on2 = false; }
+  svgIdle();
 }
 function scStart(){
   if (SC.raf) return;
@@ -6293,7 +6300,16 @@ async function poll(force){
 }
 // ventana en segundo plano o minimizada: animaciones en pausa (no gastan CPU ni gráfica)
 function bgAnimSync(){ const away = document.hidden || !document.hasFocus(); document.body.classList.toggle('bs-away', away);
-  document.querySelectorAll('svg').forEach(v => { try { away ? v.pauseAnimations() : v.unpauseAnimations(); } catch (e) {} }); }
+  svgIdle(); }
+function svgIdle(){
+  const away = document.hidden || !document.hasFocus(), seen = new Set();
+  document.querySelectorAll('animate,animateMotion,animateTransform').forEach(a => {
+    let v = a.ownerSVGElement; while (v && v.ownerSVGElement) v = v.ownerSVGElement;
+    if (!v || seen.has(v)) return; seen.add(v);
+    try { const run = !away && v.checkVisibility(); if (run === v.animationsPaused()) run ? v.unpauseAnimations() : v.pauseAnimations(); } catch (e) {}
+  });
+}
+setTimeout(svgIdle, 300); setInterval(() => { if (!document.hidden) svgIdle(); }, 5000);
 window.addEventListener('blur', bgAnimSync); window.addEventListener('focus', () => { bgAnimSync(); poll(); }); document.addEventListener('visibilitychange', bgAnimSync);
 
 function scan(){ if (S.busy) return; S.busy = true; SC.userClosed = false; scanner(true); render(); caScan().then(() => setTimeout(() => poll(true), 150)); }

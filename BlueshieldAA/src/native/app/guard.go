@@ -1,7 +1,8 @@
 package main
 
-// Anti-ransomware 4.x: documentos trampa, órdenes previas al cifrado y modo contención.
-// Parte portable (con tests). Lo que toca Windows está en guard_windows.go.
+// Anti-ransomware: documentos trampa, órdenes previas al cifrado y modo contención.
+// Parte portable (con tests). El cifrado masivo y la elección del culpable están en
+// guard_detect.go; lo que toca Windows, en guard_windows.go y guard_watch_windows.go.
 
 import (
 	"archive/zip"
@@ -12,6 +13,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -40,17 +42,22 @@ type GuardRuntime struct {
 	Folders []GuardFolder `json:"folders"`
 	Decoys  []Decoy       `json:"decoys"`
 	Errors  []string      `json:"errors"`
+	Subs    []string      `json:"subs,omitempty"` // subcarpetas con documentos donde también hay señuelo
+	Watch   int           `json:"watch"`          // carpetas principales vigiladas al instante
 }
 
 type GuardFolder struct {
-	Path string `json:"path"`
-	N    int    `json:"n"`
+	Path  string   `json:"path"`
+	N     int      `json:"n"`
+	Subs  int      `json:"subs"`  // señuelos en sus subcarpetas
+	Names []string `json:"names"` // cómo se llaman, para poder reconocerlos
 }
 
 type Decoy struct {
 	Path  string `json:"path"`
 	Size  int64  `json:"size"`
 	MTime int64  `json:"mtime"`
+	V     int    `json:"v,omitempty"` // 2 = se puede volver a generar igual y comparar el contenido
 }
 
 type Culprit struct {
@@ -62,6 +69,7 @@ type Culprit struct {
 	Suspended   bool   `json:"suspended"`
 	Quarantined bool   `json:"quarantined"`
 	QID         string `json:"qid,omitempty"`
+	Action      string `json:"action,omitempty"` // "cuarentena" | "cerrar" | "congelar"
 }
 
 type SvcState struct {
@@ -115,30 +123,28 @@ type GuardOrder struct {
 
 // ---------- documentos trampa ----------
 
-// Nombres que quedan los primeros o los últimos de la carpeta (por ahí empieza a cifrar un ransomware).
-var decoyNames = []string{"!0000_Presupuesto_2026.docx", "!0000_Facturas_pendientes.xlsx", "zzzz_Contrato_firmado.pdf", "zzzz_Claves_banco.txt", "!0000_Foto_DNI.jpg"}
-
 // DecoyBytes genera un documento trampa VÁLIDO (se abre bien) de cada tipo.
 func DecoyBytes(name, marker string) []byte {
 	ext := strings.ToLower(filepath.Ext(name))
-	note := "Documento de control de BlueShieldAA (" + marker + "). No lo borres ni lo muevas: sirve para detectar ransomware."
+	title := strings.TrimLeft(strings.ReplaceAll(strings.TrimSuffix(winBase(name), filepath.Ext(name)), "_", " "), "!#0z -")
+	note := "Documento de control " + marker + ". No lo borres ni lo muevas."
 	switch ext {
 	case ".docx":
 		return ooxml(map[string]string{
 			"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
 			"_rels/.rels":         `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-			"word/document.xml":   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Presupuesto 2026</w:t></w:r></w:p><w:p><w:r><w:t>` + note + `</w:t></w:r></w:p></w:body></w:document>`,
+			"word/document.xml":   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>` + title + `</w:t></w:r></w:p><w:p><w:r><w:t>` + note + `</w:t></w:r></w:p></w:body></w:document>`,
 		})
 	case ".xlsx":
 		return ooxml(map[string]string{
 			"[Content_Types].xml":        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
 			"_rels/.rels":                `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-			"xl/workbook.xml":            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Facturas" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+			"xl/workbook.xml":            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Hoja1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
 			"xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
 			"xl/worksheets/sheet1.xml":   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>` + note + `</t></is></c></row><row r="2"><c r="A2"><v>1250.5</v></c></row></sheetData></worksheet>`,
 		})
 	case ".pdf":
-		body := "BT /F1 12 Tf 50 750 Td (Contrato firmado - " + marker + ") Tj ET"
+		body := "BT /F1 12 Tf 50 750 Td (" + strings.NewReplacer("(", "", ")", "").Replace(title) + " - control " + marker + ") Tj ET"
 		var b bytes.Buffer
 		offs := []int{}
 		w := func(s string) { b.WriteString(s) }
@@ -172,7 +178,12 @@ func DecoyBytes(name, marker string) []byte {
 		_ = jpeg.Encode(&b, img, &jpeg.Options{Quality: 80})
 		return b.Bytes()
 	}
-	return []byte("Claves del banco (no compartir)\r\nUsuario: ********\r\n" + note + "\r\n")
+	t := title + "\r\n\r\n"
+	for i := 0; i < 24; i++ { // un texto normal, no uno vacío: hay ransomware que se salta los archivos diminutos
+		h := folderHash(marker, fmt.Sprintf("%s-%d", name, i))
+		t += fmt.Sprintf("%02d/%02d/%d   %s   ref. %04d-%05d\r\n", 1+h%28, 1+(h>>5)%12, 2018+(h>>9)%8, []string{"pendiente", "revisado", "enviado", "guardar copia", "llamar"}[(h>>12)%5], h>>16%10000, h%100000)
+	}
+	return []byte(t + "\r\n" + note + "\r\n")
 }
 
 func ooxml(parts map[string]string) []byte {
@@ -182,12 +193,16 @@ func ooxml(parts map[string]string) []byte {
 		w, _ := z.Create(n)
 		w.Write([]byte(parts[n]))
 	}
-	for n, c := range parts {
-		if n == "[Content_Types].xml" || n == "_rels/.rels" {
-			continue
+	var rest []string // siempre en el mismo orden: así se puede volver a generar idéntico y comparar
+	for n := range parts {
+		if n != "[Content_Types].xml" && n != "_rels/.rels" {
+			rest = append(rest, n)
 		}
+	}
+	sort.Strings(rest)
+	for _, n := range rest {
 		w, _ := z.Create(n)
-		w.Write([]byte(c))
+		w.Write([]byte(parts[n]))
 	}
 	z.Close()
 	return b.Bytes()
@@ -211,68 +226,156 @@ func FolderAllowed(p string) (bool, string) {
 
 type DecoyEvent struct {
 	Path    string
-	Kind    string // "modificado", "renombrado", "borrado"
+	Kind    string // "modificado", "renombrado", "borrado", "movido", "cifrado", "orden"
 	NewName string
+	Soft    bool // no parece cifrado: puede haber sido una persona o un programa normal
 }
 
-// CheckDecoys compara los documentos trampa con cómo se dejaron.
-func CheckDecoys(list []Decoy) []DecoyEvent {
+// readShared lee un archivo sin estorbar a quien lo esté usando (en Windows, guard_watch_windows.go).
+var readShared = func(p string, max int) ([]byte, error) {
+	b, err := os.ReadFile(p)
+	if len(b) > max {
+		b = b[:max]
+	}
+	return b, err
+}
+
+// sameText: ¿sigue siendo el mismo documento con un retoque? El principio está intacto y al menos
+// la mitad no ha cambiado (alguien lo ha abierto y guardado, un programa de fotos le ha puesto una
+// etiqueta…). Cifrado, el principio deja de parecerse en nada.
+func sameText(orig, now []byte) bool {
+	head := 16
+	if len(orig) < head || len(now) < head || !bytes.Equal(orig[:head], now[:head]) {
+		return false
+	}
+	n := len(orig)
+	if len(now) < n {
+		n = len(now)
+	}
+	pre := 0
+	for pre < n && orig[pre] == now[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < n-pre && orig[len(orig)-1-suf] == now[len(now)-1-suf] {
+		suf++
+	}
+	return (pre+suf)*2 >= len(orig)
+}
+
+// same: ¿tiene el tamaño y la fecha que se apuntaron?
+func (d Decoy) same(fi os.FileInfo) bool {
+	if d.V < 2 {
+		return fi.Size() == d.Size && fi.ModTime().Unix() == d.MTime
+	}
+	return fi.Size() == d.Size && fi.ModTime().UnixNano() == d.MTime
+}
+
+// CheckDecoys compara los documentos trampa con cómo se dejaron. Con deep se lee el contenido aunque
+// el tamaño y la fecha sean los mismos (hay ransomware que vuelve a poner la fecha original).
+func CheckDecoys(list []Decoy, marker string, deep bool) []DecoyEvent {
 	var ev []DecoyEvent
-	for _, d := range list {
+	for i := range list {
+		d := &list[i]
 		fi, err := os.Stat(d.Path)
 		if err == nil {
-			if fi.Size() != d.Size || fi.ModTime().Unix() != d.MTime {
-				ev = append(ev, DecoyEvent{Path: d.Path, Kind: "modificado"})
+			if d.same(fi) && (!deep || d.V < 2) {
+				continue
 			}
+			e := DecoyEvent{Path: d.Path, Kind: "modificado"}
+			if d.V >= 2 {
+				orig := DecoyBytes(winBase(d.Path), marker)
+				var now []byte
+				var rerr error
+				for try := 0; try < 4; try++ { // quien lo cambia puede estar a medias
+					if now, rerr = readShared(d.Path, len(orig)*2+4096); rerr == nil && len(now) > 0 {
+						break
+					}
+					time.Sleep(15 * time.Millisecond)
+				}
+				if rerr == nil && bytes.Equal(orig, now) {
+					d.Size, d.MTime = fi.Size(), fi.ModTime().UnixNano() // solo ha cambiado la fecha
+					continue
+				}
+				e.Soft = rerr == nil && sameText(orig, now)
+			}
+			ev = append(ev, e)
+			continue
+		}
+		dir, base := filepath.Dir(d.Path), filepath.Base(d.Path)
+		if _, err := os.Stat(dir); err != nil {
+			ev = append(ev, DecoyEvent{Path: d.Path, Kind: "movido", Soft: true}) // se ha borrado o movido la carpeta entera
 			continue
 		}
 		// ¿lo han renombrado? (ransomware: Presupuesto.docx → Presupuesto.docx.locked)
-		dir, base := filepath.Dir(d.Path), filepath.Base(d.Path)
-		stem := strings.TrimSuffix(base, filepath.Ext(base))
-		renamed := ""
+		ext := filepath.Ext(base)
+		stem := strings.TrimSuffix(base, ext)
+		e := DecoyEvent{Path: d.Path, Kind: "borrado", Soft: true}
 		if entries, err := os.ReadDir(dir); err == nil {
-			for _, e := range entries {
-				if n := e.Name(); n != base && strings.HasPrefix(n, stem) {
-					renamed = n
-					break
+			for _, x := range entries {
+				n := x.Name()
+				if n == base || !(strings.HasPrefix(n, base) || strings.HasPrefix(n, stem+".")) {
+					continue
 				}
+				e.Kind, e.NewName = "renombrado", n
+				// un programa que ordena archivos conserva la extensión; el ransomware pone la suya
+				e.Soft = strings.EqualFold(filepath.Ext(n), ext)
+				break
 			}
 		}
-		if renamed != "" {
-			ev = append(ev, DecoyEvent{Path: d.Path, Kind: "renombrado", NewName: renamed})
-		} else {
-			ev = append(ev, DecoyEvent{Path: d.Path, Kind: "borrado"})
-		}
+		ev = append(ev, e)
 	}
 	return ev
 }
 
-// IsAttack decide si los cambios son un ataque claro (no un borrado suelto a mano).
+// IsAttack decide si los cambios son un ataque claro (no algo hecho a mano).
 func IsAttack(ev []DecoyEvent) bool {
-	del := 0
 	for _, e := range ev {
-		if e.Kind != "borrado" {
+		if !e.Soft {
 			return true
 		}
-		del++
 	}
-	return del >= 2
-}
-
-// RansomCommand: órdenes que el ransomware lanza antes de cifrar (borrar copias, quitar la recuperación…).
-func RansomCommand(cmd string) string {
-	c := strings.ToLower(strings.Join(strings.Fields(cmd), " "))
-	for _, k := range rule("guardian_ordenes") {
-		if strings.Contains(c, k) {
-			return k
-		}
-	}
-	return ""
+	return false
 }
 
 // AllowedInLockdown: qué se puede ejecutar mientras el equipo está en contención.
 func AllowedInLockdown(name, path, signed, company string, cfg *GuardConfig, parentIsUs bool) bool {
 	return lockdownWhy(name, path, signed, company, cfg, parentIsUs) == ""
+}
+
+var essential = map[string]bool{}
+
+func init() {
+	for _, n := range strings.Fields("csrss wininit winlogon services lsass smss svchost dwm explorer fontdrvhost logonui sihost ctfmon conhost taskhostw runtimebroker searchhost startmenuexperiencehost shellexperiencehost textinputhost lsaiso audiodg spoolsv wudfhost dllhost securityhealthservice securityhealthsystray taskmgr") {
+		essential[n+".exe"] = true
+	}
+}
+
+// inSystemDir: carpetas de Windows en las que solo escriben el sistema y los administradores. Un
+// «svchost.exe» en C:\Windows\Temp o en C:\Users\…\windows no es de Windows.
+func inSystemDir(path string) bool {
+	l := strings.ToLower(path)
+	root := strings.ToLower(os.Getenv("SystemRoot"))
+	if root == "" {
+		root = `c:\windows`
+	}
+	if !strings.HasPrefix(l, root+`\`) {
+		return false
+	}
+	r := l[len(root)+1:]
+	if !strings.Contains(r, `\`) {
+		return true // C:\Windows\explorer.exe
+	}
+	return !hasPrefixAny(r, `temp\`, `tasks\`, `tracing\`, `debug\`, `registration\crmlog\`, `serviceprofiles\`, `system32\tasks\`, `system32\spool\drivers\color\`, `system32\spool\printers\`, `system32\spool\servers\`, `system32\com\dmp\`, `system32\fxstmp\`, `system32\microsoft\crypto\rsa\machinekeys\`, `syswow64\tasks\`, `syswow64\com\dmp\`, `syswow64\fxstmp\`)
+}
+
+func hasPrefixAny(s string, l ...string) bool {
+	for _, p := range l {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // lockdownWhy devuelve "" si se permite, o el motivo por el que se cierra.
@@ -288,8 +391,7 @@ func lockdownWhy(name, path, signed, company string, cfg *GuardConfig, parentIsU
 		return ""
 	}
 	// procesos imprescindibles de Windows: cerrarlos dejaría el equipo colgado o con pantallazo azul
-	lp := strings.ToLower(path)
-	if strings.Contains(lp, `:\windows\`) && hasAny(n, "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe", "svchost.exe", "dwm.exe", "explorer.exe", "fontdrvhost.exe", "logonui.exe", "sihost.exe", "ctfmon.exe", "conhost.exe", "taskhostw.exe", "runtimebroker.exe", "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "textinputhost.exe", "lsaiso.exe", "audiodg.exe", "spoolsv.exe", "wudfhost.exe", "dllhost.exe", "securityhealthservice.exe", "securityhealthsystray.exe", "taskmgr.exe") {
+	if essential[n] && inSystemDir(path) {
 		return ""
 	}
 	if inList(n, "contencion_bloquear") {
@@ -313,8 +415,10 @@ func TrustedVendor(company string) bool {
 	if lc == "" {
 		return false
 	}
+	// por palabras completas: «Intelligent Tools Ltd» no es Intel
+	words := " " + strings.Join(strings.FieldsFunc(lc, func(r rune) bool { return r != '-' && !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r < 128 }), " ") + " "
 	for _, v := range rule("contencion_empresas") {
-		if strings.Contains(lc, v) {
+		if strings.Contains(words, " "+v+" ") {
 			return true
 		}
 	}

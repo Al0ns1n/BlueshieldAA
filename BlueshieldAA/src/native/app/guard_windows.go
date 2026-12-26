@@ -3,17 +3,17 @@
 package main
 
 // Guardián anti-ransomware (BlueShieldAA.exe --guardian, tarea programada como SYSTEM).
-// Vigila los documentos trampa y las órdenes que el ransomware lanza antes de cifrar y, si
-// detecta un ataque, pone el equipo en modo contención: congela al culpable, deja ejecutar
+// Vigila los documentos trampa, el cifrado masivo de documentos y las órdenes que el ransomware
+// lanza antes de cifrar y, si detecta un ataque, pone el equipo en modo contención: congela al culpable, deja ejecutar
 // solo Windows, corta la red y para los servicios que comparten el equipo. Todo solo en ESTE
 // equipo: nunca toca carpetas de red, OneDrive ni otros equipos.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,10 +35,10 @@ const (
 )
 
 var (
-	ntdll                 = windows.NewLazySystemDLL("ntdll.dll")
-	pNtSuspendProcess     = ntdll.NewProc("NtSuspendProcess")
-	pGetProcessIoCounters = kernel32.NewProc("GetProcessIoCounters")
-	pWTSSendMessageW      = wtsapi32.NewProc("WTSSendMessageW")
+	ntdll             = windows.NewLazySystemDLL("ntdll.dll")
+	pNtSuspendProcess = ntdll.NewProc("NtSuspendProcess")
+	pNtResumeProcess  = ntdll.NewProc("NtResumeProcess")
+	pWTSSendMessageW  = wtsapi32.NewProc("WTSSendMessageW")
 )
 
 // ---------- archivos del guardián (en ProgramData\BlueShieldAA\v4) ----------
@@ -60,9 +60,18 @@ func (g guardFiles) saveCfg(c GuardConfig) error { return writeJSON(g.p("guardia
 func (g guardFiles) rt() GuardRuntime {
 	var r GuardRuntime
 	_ = readJSON(g.p("guardian-estado.json"), &r)
+	// la señal de vida es la fecha del archivo: así no se reescribe entero cada pocos segundos
+	if fi, err := os.Stat(g.p("guardian-estado.json")); err == nil && r.PID != 0 && fi.ModTime().After(r.Beat) {
+		r.Beat = fi.ModTime()
+	}
 	return r
 }
 func (g guardFiles) saveRt(r GuardRuntime) { _ = writeJSON(g.p("guardian-estado.json"), r) }
+
+func (g guardFiles) beat() {
+	now := time.Now()
+	_ = os.Chtimes(g.p("guardian-estado.json"), now, now)
+}
 
 func (g guardFiles) cont() Containment {
 	var c Containment
@@ -135,10 +144,7 @@ type gProc struct {
 	Name      string
 	Path      string
 	Start     time.Time
-	Write     uint64
 }
-
-type ioCounters struct{ rOps, wOps, oOps, rBytes, wBytes, oBytes uint64 }
 
 func snapProcs(withPath bool) []gProc {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -161,10 +167,6 @@ func snapProcs(withPath bool) []gProc {
 				var c, x, k, u windows.Filetime
 				if windows.GetProcessTimes(h, &c, &x, &k, &u) == nil {
 					p.Start = time.Unix(0, c.Nanoseconds())
-				}
-				var io ioCounters
-				if r, _, _ := pGetProcessIoCounters.Call(uintptr(h), uintptr(unsafe.Pointer(&io))); r != 0 {
-					p.Write = io.wBytes
 				}
 				windows.CloseHandle(h)
 			}
@@ -191,6 +193,13 @@ func suspendPID(pid int) bool {
 	defer windows.CloseHandle(h)
 	r, _, _ := pNtSuspendProcess.Call(uintptr(h))
 	return r == 0
+}
+
+func resumePID(pid int) {
+	if h, err := windows.OpenProcess(0x0800 /*PROCESS_SUSPEND_RESUME*/, false, uint32(pid)); err == nil {
+		pNtResumeProcess.Call(uintptr(h))
+		windows.CloseHandle(h)
+	}
 }
 
 func isOurPath(path, installDir string) bool {
@@ -279,11 +288,15 @@ func guardFolderList(cfg GuardConfig) (list []string, errs []string) {
 			continue
 		}
 		rp, _ := windows.UTF16PtrFromString(root)
-		if windows.GetDriveType(rp) == windows.DRIVE_FIXED {
+		if windows.GetDriveType(rp) == windows.DRIVE_FIXED && !driveIsRemovable(l) {
 			add(root, false)
 		}
 	}
 	for _, c := range cfg.Custom {
+		if len(c) > 1 && c[1] == ':' && driveIsRemovable(rune(c[0])) {
+			errs = append(errs, c+": está en un disco USB o una tarjeta")
+			continue
+		}
 		add(c, true)
 	}
 	return
@@ -296,23 +309,45 @@ func writeDecoy(path, marker string) (Decoy, error) {
 		return Decoy{}, err
 	}
 	_ = windows.SetFileAttributes(p16, windows.FILE_ATTRIBUTE_HIDDEN)
+	return decoyRecord(path)
+}
+
+func decoyRecord(path string) (Decoy, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return Decoy{}, err
 	}
-	return Decoy{Path: path, Size: fi.Size(), MTime: fi.ModTime().Unix()}, nil
+	return Decoy{Path: path, Size: fi.Size(), MTime: fi.ModTime().UnixNano(), V: 2}, nil
 }
 
-func removeDecoys(l []Decoy) {
+func intact(d Decoy) bool {
+	fi, err := os.Stat(d.Path)
+	return err == nil && d.same(fi)
+}
+
+// isDecoyFile: ¿lo que hay en esa ruta es un señuelo nuestro, byte a byte?
+func isDecoyFile(path, marker string) bool {
+	want := DecoyBytes(filepath.Base(path), marker)
+	got, err := readShared(path, len(want)+1)
+	return err == nil && bytes.Equal(want, got)
+}
+
+// removeDecoys borra solo los que siguen como se dejaron: si alguien ha escrito algo suyo en uno,
+// ese archivo no se toca.
+func removeDecoys(l []Decoy, marker string) {
 	for _, d := range l {
+		if !intact(d) && !isDecoyFile(d.Path, marker) {
+			continue
+		}
 		p16, _ := windows.UTF16PtrFromString(d.Path)
 		_ = windows.SetFileAttributes(p16, windows.FILE_ATTRIBUTE_NORMAL)
 		_ = os.Remove(d.Path)
 	}
 }
 
-// seed pone o repone los señuelos. Conserva los que siguen intactos.
-func seedDecoys(cfg GuardConfig, rt *GuardRuntime) {
+// seedDecoys pone o repone los señuelos. Conserva los intactos y nunca pisa un archivo del usuario
+// (en broken están los señuelos que ha estropeado un ataque: esos sí se pueden volver a escribir).
+func seedDecoys(cfg GuardConfig, rt *GuardRuntime, broken map[string]bool) {
 	folders, errs := guardFolderList(cfg)
 	keep := map[string]Decoy{}
 	for _, d := range rt.Decoys {
@@ -320,26 +355,69 @@ func seedDecoys(cfg GuardConfig, rt *GuardRuntime) {
 	}
 	in := map[string]bool{}
 	var out []Decoy
-	rt.Folders = nil
-	for _, f := range folders {
-		n := 0
-		for _, name := range decoyNames {
-			p := filepath.Join(f, name)
-			in[strings.ToLower(p)] = true
-			if d, ok := keep[strings.ToLower(p)]; ok && len(CheckDecoys([]Decoy{d})) == 0 {
-				out = append(out, d)
-				n++
+	put := func(folder, ext string) (string, error) {
+		h := int(folderHash(cfg.Marker, folder+ext) % decoyVariants)
+		for v := 0; v < decoyVariants; v++ {
+			p := filepath.Join(folder, decoyName(cfg.Marker, ext, (h+v)%decoyVariants))
+			k := strings.ToLower(p)
+			if in[k] {
 				continue
 			}
+			if d, ok := keep[k]; ok && d.V >= 2 && intact(d) {
+				in[k] = true
+				out = append(out, d)
+				return filepath.Base(p), nil
+			}
+			if _, mine := keep[k]; !mine && !broken[k] && fileExists(p) {
+				if !isDecoyFile(p, cfg.Marker) {
+					continue // se llama igual, pero es de la persona: se prueba con otro nombre
+				}
+				if d, err := decoyRecord(p); err == nil {
+					in[k] = true
+					out = append(out, d)
+					return filepath.Base(p), nil
+				}
+			}
 			d, err := writeDecoy(p, cfg.Marker)
+			if err != nil {
+				return "", err
+			}
+			in[k] = true
+			out = append(out, d)
+			return filepath.Base(p), nil
+		}
+		return "", nil
+	}
+	rt.Folders = nil
+	for _, f := range folders {
+		gf := GuardFolder{Path: f, Names: []string{}}
+		for _, ext := range decoyKinds {
+			name, err := put(f, ext)
 			if err != nil {
 				errs = append(errs, "No se pudo poner un señuelo en "+f+": "+err.Error())
 				break
 			}
-			out = append(out, d)
-			n++
+			if name != "" {
+				gf.N++
+				gf.Names = append(gf.Names, name)
+			}
 		}
-		rt.Folders = append(rt.Folders, GuardFolder{Path: f, N: n})
+		rt.Folders = append(rt.Folders, gf)
+	}
+	for _, s := range rt.Subs {
+		k := -1
+		for i := range rt.Folders {
+			if underPath(s, rt.Folders[i].Path) && (k < 0 || len(rt.Folders[i].Path) > len(rt.Folders[k].Path)) {
+				k = i
+			}
+		}
+		if fi, err := os.Lstat(s); k < 0 || err != nil || !fi.IsDir() {
+			continue
+		}
+		// uno de los que quedan los primeros de la carpeta
+		if name, err := put(s, []string{".docx", ".xlsx", ".jpg"}[folderHash(cfg.Marker, s)%3]); err == nil && name != "" {
+			rt.Folders[k].Subs++
+		}
 	}
 	var gone []Decoy
 	for k, d := range keep {
@@ -347,8 +425,14 @@ func seedDecoys(cfg GuardConfig, rt *GuardRuntime) {
 			gone = append(gone, d)
 		}
 	}
-	removeDecoys(gone)
+	removeDecoys(gone, cfg.Marker)
 	rt.Decoys, rt.Errors = out, errs
+}
+
+// underPath: ¿está p dentro de root?
+func underPath(p, root string) bool {
+	p, root = strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(root))
+	return p == root || strings.HasPrefix(p, strings.TrimRight(root, `\`)+`\`)
 }
 
 // ---------- contención ----------
@@ -428,7 +512,7 @@ func servicesToStop() (out []SvcState, why map[string]string) {
 		}
 		exe := ServiceExe(cf.BinaryPathName, sysRoot)
 		meta := FileMeta(exe)
-		w := MustStopService(n, meta.Signed, meta.Company)
+		w := MustStopService(n, meta.Signed, meta.vendor())
 		if w == "" || isOurPath(exe, filepath.Dir(selfExe())) {
 			continue
 		}
@@ -529,6 +613,12 @@ func releaseContainment(g guardFiles, by string) []string {
 		return nil
 	}
 	var errs []string
+	// un programa firmado que se quedó congelado no se reanuda: se cierra (su archivo sigue en su sitio)
+	for _, x := range c.Culprits {
+		if x.Action == actFreeze && x.Suspended && samePID(x) {
+			_ = KillPID(x.PID)
+		}
+	}
 	if c.Isolated {
 		errs = append(errs, restoreNetwork(g, &c)...)
 	}
@@ -544,294 +634,6 @@ func releaseContainment(g guardFiles, by string) []string {
 	return errs
 }
 
-// ---------- el guardián ----------
-
-type guardian struct {
-	g        guardFiles
-	st       *Store
-	cfg      GuardConfig
-	rt       GuardRuntime
-	cont     Containment
-	seen     map[int]time.Time // PIDs ya revisados para órdenes peligrosas
-	io       map[int]uint64
-	ioAt     time.Time
-	dels     []time.Time
-	testPath string
-	lock     map[string]string // pid|inicio → "" permitido | motivo
-	ours     map[int]time.Time
-	self     int
-	lastHit  time.Time // último ataque: durante 1 min no se repiten avisos (el cifrado sigue tocando señuelos)
-}
-
-func selfExe() string { p, _ := os.Executable(); return p }
-
-func runGuardian() {
-	name, _ := windows.UTF16PtrFromString(guardMutex)
-	h, err := windows.CreateMutex(nil, false, name)
-	if err != nil || windows.GetLastError() == windows.ERROR_ALREADY_EXISTS {
-		return // ya hay un guardián en marcha
-	}
-	defer windows.CloseHandle(h)
-	_ = LoadRules(filepath.Join(filepath.Dir(selfExe()), "reglas-analisis.json"))
-	dir, portable := dataDir()
-	if portable {
-		return
-	}
-	_ = os.MkdirAll(filepath.Join(dir, "ordenes"), 0o755)
-	gd := &guardian{g: guardFiles{dir}, st: NewStore(dir), seen: map[int]time.Time{}, io: map[int]uint64{}, lock: map[string]string{}, ours: map[int]time.Time{}, self: os.Getpid()}
-	defer func() {
-		if r := recover(); r != nil {
-			gd.g.log("FALLO del guardián: %v", r)
-			os.Exit(2) // la tarea programada lo vuelve a arrancar
-		}
-	}()
-	gd.run()
-}
-
-func (gd *guardian) run() {
-	g := gd.g
-	gd.cfg = g.cfg()
-	gd.rt = g.rt()
-	gd.cont = g.cont()
-	g.log("Guardián %s en marcha (modo %s)", AppVersion, gd.cfg.Mode)
-	if gd.cont.Active && !gd.cont.Simulated {
-		g.log("El equipo sigue en contención desde %s: se vuelve a aplicar", gd.cont.Since.Format("02/01 15:04"))
-		gd.reapply()
-	}
-	if gd.cfg.Enabled {
-		// Señuelos dañados con el guardián parado (p. ej. cifrado en modo seguro o con el equipo apagado)
-		if ev := CheckDecoys(gd.rt.Decoys); IsAttack(ev) {
-			gd.respond("Documentos trampa dañados mientras el guardián estaba parado", ev, nil)
-		}
-		seedDecoys(gd.cfg, &gd.rt)
-	}
-	gd.sampleIO()
-	tick := time.NewTicker(250 * time.Millisecond)
-	defer tick.Stop()
-	var n int
-	lastSeed := time.Now()
-	for range tick.C {
-		n++
-		gd.watchCommands()
-		if n%2 == 0 {
-			gd.checkDecoys()
-			gd.orders()
-		}
-		if gd.cont.Active && !gd.cont.Simulated && gd.cfg.Lockdown && n%4 == 0 {
-			gd.lockdownPass(false)
-		}
-		if n%8 == 0 {
-			gd.sampleIO()
-			nc := g.cfg()
-			if !nc.Enabled && gd.cfg.Enabled {
-				g.log("Protección desactivada: se quitan los señuelos")
-				removeDecoys(gd.rt.Decoys)
-				gd.rt.Decoys, gd.rt.Folders = nil, nil
-			}
-			customChanged := strings.Join(nc.Custom, "|") != strings.Join(gd.cfg.Custom, "|")
-			gd.cfg = nc
-			if gd.cfg.Enabled && (customChanged || time.Since(lastSeed) > 10*time.Minute) {
-				seedDecoys(gd.cfg, &gd.rt)
-				lastSeed = time.Now()
-			}
-			gd.rt.Beat, gd.rt.PID, gd.rt.Version = time.Now(), gd.self, AppVersion
-			g.saveRt(gd.rt)
-			if !gd.cfg.Enabled && !gd.cont.Active {
-				g.log("Guardián parado (protección desactivada)")
-				return
-			}
-		}
-	}
-}
-
-func (gd *guardian) sampleIO() {
-	m := map[int]uint64{}
-	for _, p := range snapProcs(true) {
-		m[p.PID] = p.Write
-	}
-	gd.io, gd.ioAt = m, time.Now()
-}
-
-func (gd *guardian) checkDecoys() {
-	if !gd.cfg.Enabled || len(gd.rt.Decoys) == 0 {
-		return
-	}
-	ev := CheckDecoys(gd.rt.Decoys)
-	if len(ev) == 0 {
-		return
-	}
-	// ¿es la prueba pedida desde la ventana?
-	if gd.testPath != "" && len(ev) == 1 && strings.EqualFold(ev[0].Path, gd.testPath) {
-		gd.testPath = ""
-		gd.simulate("prueba", "Prueba de la protección pedida desde BlueShieldAA", ev, nil)
-		seedDecoys(gd.cfg, &gd.rt)
-		return
-	}
-	now := time.Now()
-	for _, e := range ev {
-		if e.Kind == "borrado" {
-			gd.dels = append(gd.dels, now)
-		}
-	}
-	recent := 0
-	for _, t := range gd.dels {
-		if now.Sub(t) < time.Minute {
-			recent++
-		}
-	}
-	if IsAttack(ev) || recent >= 2 {
-		if time.Since(gd.lastHit) < time.Minute {
-			gd.g.log("Siguen cambiando señuelos (%d) tras el aviso: %s", len(ev), ev[0].Path)
-			if gd.cont.Active && !gd.cont.Simulated && gd.cfg.Lockdown {
-				gd.lockdownPass(false)
-			}
-		} else {
-			gd.lastHit = now
-			gd.respond("Documentos trampa cifrados, modificados o renombrados", ev, nil)
-		}
-	} else {
-		gd.g.addIncident(GuardIncident{ID: randID(), When: now, Kind: "aviso", Reason: "Se ha borrado un documento trampa (puede haber sido alguien a mano)", Files: []string{ev[0].Path}})
-		gd.g.log("Aviso: señuelo borrado %s", ev[0].Path)
-	}
-	seedDecoys(gd.cfg, &gd.rt)
-	gd.g.saveRt(gd.rt)
-}
-
-// watchCommands: órdenes que el ransomware lanza antes de cifrar. Se cortan siempre.
-func (gd *guardian) watchCommands() {
-	procs := snapProcs(false)
-	alive := map[int]bool{}
-	byPID := map[int]gProc{}
-	for _, p := range procs {
-		alive[p.PID] = true
-		byPID[p.PID] = p
-	}
-	for pid := range gd.seen {
-		if !alive[pid] {
-			delete(gd.seen, pid)
-		}
-	}
-	first := len(gd.seen) == 0
-	for _, p := range procs {
-		if _, ok := gd.seen[p.PID]; ok {
-			continue
-		}
-		gd.seen[p.PID] = time.Now()
-		if first || p.PID <= 4 || p.PID == gd.self {
-			continue
-		}
-		cmd := cmdLineOf(p.PID)
-		k := RansomCommand(cmd)
-		if k == "" {
-			continue
-		}
-		suspendPID(p.PID)
-		_ = KillPID(p.PID)
-		// ¿quién la ha lanzado? se sube por los padres hasta el primer programa que no es de Microsoft
-		var cul []Culprit
-		chain := []string{p.Name}
-		cur := p
-		for i := 0; i < 6; i++ {
-			par, ok := byPID[cur.PPID]
-			if !ok || par.PID <= 4 {
-				break
-			}
-			path := gd.pathOf(par.PID)
-			if isOurPath(path, gd.cfg.InstallDir) {
-				break
-			}
-			meta := FileMeta(path)
-			if meta.Signed != "Microsoft" {
-				cul = append(cul, Culprit{PID: par.PID, Name: par.Name, Path: path, Cmd: cmdLineOf(par.PID), Why: "lanzó «" + k + "»"})
-				break
-			}
-			if !inList(par.Name, "contencion_bloquear") {
-				break // explorer, services…: no se sube más
-			}
-			chain = append(chain, par.Name)
-			cur = par
-		}
-		ev := []DecoyEvent{{Path: cmd, Kind: "orden"}}
-		if len(cul) > 0 {
-			gd.respond("Orden típica de ransomware antes de cifrar: «"+k+"» ("+strings.Join(chain, " ← ")+")", ev, cul)
-		} else {
-			gd.g.addIncident(GuardIncident{ID: randID(), When: time.Now(), Kind: "orden", Reason: "Se ha cortado una orden que borra las copias de seguridad de Windows: «" + k + "». La lanzó un programa de Microsoft (quizá alguien a mano), así que no se pone el equipo en contención.", Files: []string{cmd}})
-			gd.g.log("Orden cortada (sin culpable fuera de Microsoft): %s", cmd)
-			go alertSessions("BlueShieldAA", "Se ha bloqueado una orden que borra las copias de seguridad de Windows:\n\n"+cmd+"\n\nSi no la has lanzado tú, abre BlueShieldAA → Anti-ransomware.")
-		}
-	}
-}
-
-func (gd *guardian) pathOf(pid int) string {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
-		return ""
-	}
-	defer windows.CloseHandle(h)
-	buf := make([]uint16, 1024)
-	n := uint32(len(buf))
-	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
-		return ""
-	}
-	return windows.UTF16ToString(buf[:n])
-}
-
-// findCulprits: los procesos que más han escrito en disco en los últimos segundos.
-func (gd *guardian) findCulprits() []Culprit {
-	procs := snapProcs(true)
-	type cand struct {
-		p     gProc
-		delta uint64
-	}
-	var cs []cand
-	for _, p := range procs {
-		if p.PID <= 4 || p.PID == gd.self || p.Path == "" || isOurPath(p.Path, gd.cfg.InstallDir) {
-			continue
-		}
-		prev, ok := gd.io[p.PID]
-		d := p.Write
-		if ok && p.Write >= prev {
-			d = p.Write - prev
-		}
-		if d < 256<<10 {
-			continue
-		}
-		meta := FileMeta(p.Path)
-		if meta.Signed == "Microsoft" && !inList(p.Name, "contencion_bloquear") {
-			continue
-		}
-		if meta.Signed == "Firmado" && TrustedVendor(meta.Company) {
-			continue
-		}
-		cs = append(cs, cand{p, d})
-	}
-	sort.Slice(cs, func(i, j int) bool { return cs[i].delta > cs[j].delta })
-	var out []Culprit
-	for i, c := range cs {
-		if i >= 3 {
-			break
-		}
-		out = append(out, Culprit{PID: c.p.PID, Name: c.p.Name, Path: c.p.Path, Cmd: cmdLineOf(c.p.PID), Why: fmt.Sprintf("escribió %s en disco justo en el momento del ataque", human(int64(c.delta)))})
-	}
-	if len(out) > 0 {
-		return out
-	}
-	// sin escrituras claras: programas sin firma arrancados hace poco desde carpetas de usuario
-	for _, p := range procs {
-		lp := strings.ToLower(p.Path)
-		if p.Path == "" || time.Since(p.Start) > 15*time.Minute || !hasAny(lp, `\appdata\`, `\temp\`, `\downloads\`, `\users\public\`, `\programdata\`) {
-			continue
-		}
-		if m := FileMeta(p.Path); m.Signed != "Microsoft" && m.Signed != "Firmado" {
-			out = append(out, Culprit{PID: p.PID, Name: p.Name, Path: p.Path, Cmd: cmdLineOf(p.PID), Why: "programa sin firma arrancado hace poco desde una carpeta de usuario"})
-		}
-		if len(out) >= 3 {
-			break
-		}
-	}
-	return out
-}
-
 func human(b int64) string {
 	switch {
 	case b >= 1<<30:
@@ -840,103 +642,6 @@ func human(b int64) string {
 		return fmt.Sprintf("%.1f MB", float64(b)/(1<<20))
 	}
 	return fmt.Sprintf("%d KB", b>>10)
-}
-
-// respond: hay un ataque. En simulacro solo se avisa y se apunta lo que se haría.
-func (gd *guardian) respond(reason string, ev []DecoyEvent, hint []Culprit) {
-	t0 := time.Now()
-	g := gd.g
-	cul := append(hint, gd.findCulprits()...)
-	cul = dedupeCulprits(cul)
-	if gd.cfg.Mode != "contener" {
-		gd.simulate("ataque", reason, ev, cul)
-		return
-	}
-	// 1) congelar al culpable al instante
-	for i := range cul {
-		cul[i].Suspended = suspendPID(cul[i].PID)
-	}
-	inc := GuardIncident{ID: randID(), When: t0, Kind: "ataque", Reason: reason, Culprits: cul, Contained: true}
-	for _, e := range ev {
-		inc.Files = append(inc.Files, e.Path)
-		if e.NewName != "" {
-			inc.NewNames = append(inc.NewNames, e.NewName)
-		}
-	}
-	c := gd.cont
-	if !c.Active {
-		c = Containment{Active: true, Since: t0, Reason: reason, Incident: inc.ID}
-	}
-	c.Culprits = dedupeCulprits(append(c.Culprits, cul...))
-	gd.cont = c
-	g.saveCont(c)
-	// 2) solo Windows: primera pasada del bloqueo ya
-	if gd.cfg.Lockdown {
-		gd.lockdownPass(false)
-	}
-	// 3) aviso en pantalla (sin esperar)
-	go alertSessions("BlueShieldAA · Posible ransomware", "Se ha detectado un posible ataque de ransomware y el equipo está en MODO CONTENCIÓN:\n\n"+
-		"- Se ha detenido el programa sospechoso.\n- Solo pueden ejecutarse programas de Windows.\n- El equipo está desconectado de la red.\n\n"+
-		"No apagues el equipo ni conectes discos o USB. Abre BlueShieldAA → Anti-ransomware para ver qué hacer.")
-	// 4) cortar la red y parar los servicios que comparten el equipo
-	if gd.cfg.Isolate {
-		isolateNetwork(g, &gd.cont)
-		inc.Isolated = gd.cont.Isolated
-	}
-	if gd.cfg.StopSvc {
-		stopServices(g, &gd.cont)
-	}
-	// 5) detener del todo y guardar el ejecutable en cuarentena (queda para analizarlo)
-	for i := range gd.cont.Culprits {
-		x := &gd.cont.Culprits[i]
-		if x.Quarantined || x.Path == "" {
-			continue
-		}
-		_ = KillPID(x.PID)
-		if FileMeta(x.Path).Signed == "Microsoft" {
-			continue // powershell, cmd…: se detiene, pero no se toca el archivo de Windows
-		}
-		time.Sleep(300 * time.Millisecond)
-		if msg := Quarantine(gd.st, x.Path, nil); msg == "" {
-			x.Quarantined = true
-			if l := QuarantineList(gd.st); len(l) > 0 {
-				x.QID = l[0].ID
-			}
-		} else {
-			gd.cont.Errors = append(gd.cont.Errors, x.Name+": "+msg)
-		}
-	}
-	inc.Culprits = gd.cont.Culprits
-	inc.Ms = int(time.Since(t0).Milliseconds())
-	g.saveCont(gd.cont)
-	g.addIncident(inc)
-	g.log("ATAQUE: %s · culpables %d · aislado %v · servicios %d · %d ms", reason, len(cul), gd.cont.Isolated, len(gd.cont.Services), inc.Ms)
-	writeEventLog("Posible ransomware: " + reason + ". El equipo está en modo contención.")
-}
-
-// simulate: modo simulacro y «Probar ahora». No se toca nada.
-func (gd *guardian) simulate(kind, reason string, ev []DecoyEvent, cul []Culprit) {
-	t0 := time.Now()
-	inc := GuardIncident{ID: randID(), When: t0, Kind: kind, Reason: reason, Simulated: true, Culprits: cul}
-	for _, e := range ev {
-		inc.Files = append(inc.Files, e.Path)
-		if e.NewName != "" {
-			inc.NewNames = append(inc.NewNames, e.NewName)
-		}
-	}
-	inc.WouldKill = gd.lockdownPass(true)
-	svcs, _ := servicesToStop()
-	for _, s := range svcs {
-		inc.WouldStop = append(inc.WouldStop, s.Display)
-	}
-	inc.Ms = int(time.Since(t0).Milliseconds())
-	gd.g.addIncident(inc)
-	gd.g.log("SIMULACRO (%s): %s · cerraría %d programas y pararía %d servicios", kind, reason, len(inc.WouldKill), len(inc.WouldStop))
-	title, msg := "BlueShieldAA · Prueba superada", "El guardián ha detectado el cambio en el documento trampa en "+fmt.Sprint(inc.Ms)+" ms.\n\nEs solo una prueba: no se ha detenido nada ni se ha cortado la red. En BlueShieldAA → Anti-ransomware verás lo que habría hecho."
-	if kind != "prueba" {
-		title, msg = "BlueShieldAA · Posible ransomware (simulacro)", "Se ha detectado un posible ataque de ransomware.\n\nLa protección está en MODO SIMULACRO: solo se avisa, no se ha detenido nada. Abre BlueShieldAA → Anti-ransomware para ver qué ha pasado."
-	}
-	go alertSessions(title, msg)
 }
 
 func dedupeCulprits(l []Culprit) []Culprit {
@@ -1004,7 +709,7 @@ func (gd *guardian) lockdownPass(dry bool) []string {
 		if !ok {
 			_, us := gd.ours[p.PID]
 			meta := FileMeta(p.Path)
-			why = lockdownWhy(p.Name, p.Path, meta.Signed, meta.Company, &cfg, us)
+			why = lockdownWhy(p.Name, p.Path, meta.Signed, meta.vendor(), &cfg, us)
 			if !dry {
 				gd.lock[key] = why
 			}
@@ -1057,6 +762,7 @@ func (gd *guardian) orders() {
 	if err != nil || len(es) == 0 {
 		return
 	}
+	done := false
 	for _, e := range es {
 		p := filepath.Join(dir, e.Name())
 		var o GuardOrder
@@ -1065,6 +771,7 @@ func (gd *guardian) orders() {
 		if err != nil || time.Since(o.When) > 10*time.Minute {
 			continue
 		}
+		done = true
 		switch o.Cmd {
 		case "prueba":
 			if len(gd.rt.Decoys) == 0 {
@@ -1078,7 +785,7 @@ func (gd *guardian) orders() {
 					break
 				}
 			}
-			gd.testPath = d.Path
+			gd.testPath, gd.testAt = d.Path, time.Now()
 			if f, err := os.OpenFile(d.Path, os.O_APPEND|os.O_WRONLY, 0); err == nil {
 				f.Write([]byte("\r\n"))
 				f.Close()
@@ -1087,13 +794,17 @@ func (gd *guardian) orders() {
 			releaseContainment(gd.g, o.By)
 			gd.cont = gd.g.cont()
 			gd.lock = map[string]string{}
-			seedDecoys(gd.cfg, &gd.rt)
+			gd.lastHit = time.Time{}
+			gd.seed()
 		case "resolver":
 			gd.g.updateIncident(o.Arg, func(i *GuardIncident) { i.Resolved = true })
 		case "resembrar":
-			gd.cfg = gd.g.cfg()
-			seedDecoys(gd.cfg, &gd.rt)
+			gd.loadCfg()
+			gd.lastSub = time.Time{}
+			gd.seed()
 		}
+	}
+	if done {
 		gd.g.saveRt(gd.rt)
 	}
 }
@@ -1265,24 +976,31 @@ func newPersistence(since time.Time) []string {
 	return out
 }
 
-// runningCulprits: culpables que siguen vivos (mismo PID y misma ruta).
+// samePID: ¿sigue vivo ese mismo programa (mismo PID y misma ruta)?
+func samePID(x Culprit) bool {
+	if x.PID == 0 {
+		return false
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(x.PID))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var code uint32
+	if windows.GetExitCodeProcess(h, &code) != nil || code != 259 { // STILL_ACTIVE
+		return false
+	}
+	buf := make([]uint16, 1024)
+	n := uint32(len(buf))
+	return windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil && strings.EqualFold(windows.UTF16ToString(buf[:n]), x.Path)
+}
+
+// runningCulprits: culpables que siguen en marcha (los firmados que están congelados no cuentan:
+// no pueden hacer nada y se cierran al liberar).
 func runningCulprits(c Containment) []string {
 	var out []string
 	for _, x := range c.Culprits {
-		if x.PID == 0 {
-			continue
-		}
-		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(x.PID))
-		if err != nil {
-			continue
-		}
-		var code uint32
-		alive := windows.GetExitCodeProcess(h, &code) == nil && code == 259 // STILL_ACTIVE
-		buf := make([]uint16, 1024)
-		n := uint32(len(buf))
-		same := windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil && strings.EqualFold(windows.UTF16ToString(buf[:n]), x.Path)
-		windows.CloseHandle(h)
-		if alive && same {
+		if !(x.Action == actFreeze && x.Suspended) && samePID(x) {
 			out = append(out, fmt.Sprintf("%s (PID %d)", x.Name, x.PID))
 		}
 	}

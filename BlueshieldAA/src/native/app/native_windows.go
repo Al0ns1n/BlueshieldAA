@@ -262,10 +262,12 @@ func hex4(v uint16) string {
 }
 
 // verifySig comprueba la firma Authenticode del archivo (sin conexión a Internet).
-func verifySig(path string) string {
+// Devuelve también quién lo firma según el certificado: el nombre de empresa que lleva el propio
+// archivo lo puede escribir cualquiera.
+func verifySig(path string) (state, signer string) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	fi := &windows.WinTrustFileInfo{FilePath: p}
 	fi.Size = uint32(unsafe.Sizeof(*fi))
@@ -273,15 +275,77 @@ func verifySig(path string) string {
 		StateAction: windows.WTD_STATEACTION_VERIFY, FileOrCatalogOrBlobOrSgnrOrCert: unsafe.Pointer(fi)}
 	data.Size = uint32(unsafe.Sizeof(*data))
 	err = windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, data)
+	if err == nil {
+		signer = signerOf(data.StateData)
+	}
 	data.StateAction = windows.WTD_STATEACTION_CLOSE
 	windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, data)
 	if err == nil {
-		return "Firmado"
+		return "Firmado", signer
 	}
 	if e, ok := err.(windows.Errno); ok && uint32(e) == 0x800B0100 { // TRUST_E_NOSIGNATURE
-		return "Sin firmar"
+		return "Sin firmar", ""
 	}
-	return "Firma no válida"
+	return "Firma no válida", ""
+}
+
+var (
+	wintrustDLL       = windows.NewLazySystemDLL("wintrust.dll")
+	pProvDataFromSt   = wintrustDLL.NewProc("WTHelperProvDataFromStateData")
+	pProvSignerFromCh = wintrustDLL.NewProc("WTHelperGetProvSignerFromChain")
+	pProvCertFromCh   = wintrustDLL.NewProc("WTHelperGetProvCertFromChain")
+)
+
+// signerOf lee el nombre del certificado con el que se firmó (de la comprobación recién hecha).
+func signerOf(state windows.Handle) string {
+	if state == 0 || pProvDataFromSt.Find() != nil || pProvSignerFromCh.Find() != nil || pProvCertFromCh.Find() != nil {
+		return ""
+	}
+	pd, _, _ := pProvDataFromSt.Call(uintptr(state))
+	if pd == 0 {
+		return ""
+	}
+	sg, _, _ := pProvSignerFromCh.Call(pd, 0, 0, 0)
+	if sg == 0 {
+		return ""
+	}
+	ct, _, _ := pProvCertFromCh.Call(sg, 0)
+	if ct == 0 {
+		return ""
+	}
+	// CRYPT_PROVIDER_CERT: cbStruct (DWORD) y después el puntero al certificado
+	cert := (*struct {
+		cb uint32
+		p  *windows.CertContext
+	})(ptrOf(ct)).p
+	if cert == nil {
+		return ""
+	}
+	buf := make([]uint16, 256)
+	if n := windows.CertGetNameString(cert, windows.CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nil, &buf[0], uint32(len(buf))); n <= 1 {
+		return ""
+	}
+	return windows.UTF16ToString(buf)
+}
+
+// isWHCP: Microsoft firma con este nombre los controladores de otros fabricantes (Realtek, NVIDIA…).
+func isWHCP(signer string) bool {
+	return strings.Contains(strings.ToLower(signer), "hardware compatibility")
+}
+
+// vendor: de quién es el programa a efectos de confianza. Manda el certificado.
+func (m fileMeta) vendor() string {
+	if m.Signer != "" && !isWHCP(m.Signer) {
+		return m.Signer
+	}
+	return m.Company
+}
+
+// inWindowsApps: C:\Program Files\WindowsApps (las aplicaciones de la Tienda), donde un usuario no
+// puede escribir. La carpeta WindowsApps de AppData no cuenta: esa sí la puede cambiar cualquiera.
+func inWindowsApps(path string) bool {
+	pf := strings.ToLower(os.Getenv("ProgramFiles"))
+	return pf != "" && strings.HasPrefix(strings.ToLower(path), pf+`\windowsapps\`)
 }
 
 // FileMeta: empresa, descripción y estado de la firma (en caché por ruta y fecha).
@@ -298,17 +362,20 @@ func FileMeta(path string) fileMeta {
 	}
 	m := fileMeta{}
 	m.Company, m.Desc, m.Product = versionInfo(path)
-	m.Signed = verifySig(path)
-	lp := strings.ToLower(path)
-	ms := strings.Contains(strings.ToLower(m.Company), "microsoft")
+	var signer string
+	m.Signed, signer = verifySig(path)
+	who := signer
+	if who == "" {
+		who = m.Company
+	}
 	// muchos archivos de Windows están firmados por catálogo, no dentro del propio archivo
-	if m.Signed == "Sin firmar" && ms && (strings.Contains(lp, `\windows\`) || strings.Contains(lp, `\windowsapps\`)) {
+	if m.Signed == "Sin firmar" && strings.Contains(strings.ToLower(m.Company), "microsoft") && (inSystemDir(path) || inWindowsApps(path)) {
 		m.Signed = "Microsoft"
-	} else if m.Signed == "Firmado" && ms {
+	} else if m.Signed == "Firmado" && strings.HasPrefix(strings.ToLower(who), "microsoft") && !isWHCP(who) {
 		m.Signed = "Microsoft"
 	}
 	if m.Signed == "Firmado" || m.Signed == "Microsoft" {
-		m.Signer = m.Company
+		m.Signer = who
 	}
 	metaCache.Store(key, m)
 	return m

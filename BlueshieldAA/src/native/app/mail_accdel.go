@@ -114,7 +114,7 @@ func jdmRefresh(dir string) {
 		return
 	}
 	slim, _ := json.Marshal(list)
-	_ = os.WriteFile(p, slim, 0o600)
+	_ = writeCache(p, slim)
 	jdmIndex(list)
 }
 

@@ -7,7 +7,7 @@
 Sabe qué fallos se están explotando **hoy** en el mundo y te dice si afectan a **tu versión exacta** de cada programa.<br>
 Actualiza, vigila la red, frena el ransomware y limpia el disco. Todo en local, sin cuentas y sin claves.
 
-![Versión](https://img.shields.io/badge/versión-5.4.0-2f7de1)
+![Versión](https://img.shields.io/badge/versión-5.5.0-2f7de1)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
 ![Go](https://img.shields.io/badge/hecho%20con-Go%20%2B%20WebView2-00add8)
 ![Licencia](https://img.shields.io/badge/licencia-MIT-green)
@@ -64,7 +64,7 @@ Anillo con la puntuación, el estado del equipo en una frase, la evolución en u
 | 🎯 | **Amenazas en vivo** | Fallos explotados en el mundo frente a tu versión exacta de cada programa y de Windows. |
 | ⬇️ | **Actualizaciones** | Programas (winget) y parches de Windows, con punto de restauración antes, comprobación de la versión después y seis vías de reserva. |
 | 🛡️ | **Ajustes de seguridad** | Cortafuegos, Defender, SMBv1, UAC, BitLocker, Secure Boot… Corrige lo que esté mal con un clic. |
-| 🧨 | **Anti-ransomware** | Documentos trampa y bloqueo de las órdenes típicas del ransomware. El **modo contención** congela al culpable, corta la red y deja el equipo a salvo hasta que lo liberas. Empieza en simulacro. |
+| 🧨 | **Anti-ransomware** | Documentos trampa, detección de cifrado masivo y bloqueo de las órdenes típicas del ransomware. El **modo contención** detiene al culpable, corta la red y deja el equipo aislado hasta que lo liberas. Empieza en simulacro (solo avisa). Reduce los daños, no los evita del todo: haz copias de seguridad. |
 | 🔬 | **Analizar archivo** | Lo examina por dentro sin abrirlo, consulta bases de malware gratuitas y pide la segunda opinión de Defender. Reconoce los archivos de configuración (VPN, `.conf`, `.ini`…) para no dar falsas alarmas. Opcionalmente lo abre en **Windows Sandbox** sin red. |
 | 📡 | **Tráfico en vivo** | Qué programa se conecta, a qué web, empresa y país, para qué servicio, y lo sospechoso destacado. |
 | ⚙️ | **Procesos** | Árbol con firma digital, uso de red y CPU, y avisos de lo que no encaja. |

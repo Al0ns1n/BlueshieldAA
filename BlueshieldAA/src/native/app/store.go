@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const AppVersion = "5.4.0"
+const AppVersion = "5.5.0"
 const AppName = "BlueShieldAA"
 
 // Settings: lo que el usuario puede cambiar en Ajustes.
@@ -192,8 +192,31 @@ func (s *Store) LoadItems() (Saved, bool) {
 	return sv, true
 }
 
+// Archivos que no se pueden rehacer: se guarda además una copia (.bak) por si el bueno se estropea.
+var keepBak = map[string]bool{"config.json": true, "historial.json": true, "indice.json": true, "contencion.json": true, "guardian.json": true}
+
+// fileMu: mientras alguien de este programa lee un archivo, no se intenta sustituir (Windows no deja).
+var fileMu sync.RWMutex
+
+func readWhole(p string) ([]byte, error) {
+	fileMu.RLock()
+	defer fileMu.RUnlock()
+	return readShared(p, 256<<20)
+}
+
 func readJSON(p string, v any) error {
-	b, err := os.ReadFile(p)
+	b, err := readWhole(p)
+	if keepBak[filepath.Base(p)] && (err != nil || !json.Valid(b)) {
+		bak, e2 := readWhole(p + ".bak")
+		switch {
+		case e2 != nil || !json.Valid(bak):
+		case err == nil: // dañado (un apagón a mitad de guardar): se aparta y se usa la copia
+			_ = os.Rename(p, p+".danado")
+			b = bak
+		case !os.IsNotExist(err): // no se puede leer ahora mismo
+			b, err = bak, nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -211,13 +234,52 @@ func writeJSON(p string, v any) error {
 
 var writeMu sync.Mutex // dos guardados a la vez del mismo archivo compartirían el temporal
 
+// writeRaw guarda en un temporal, espera a que esté de verdad en el disco y lo pone en su sitio: si
+// se va la luz a mitad, queda el archivo de antes y no uno vacío.
 func writeRaw(p string, b []byte) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	_ = os.MkdirAll(filepath.Dir(p), 0o755)
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := replaceFile(p, b, true); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	if keepBak[filepath.Base(p)] {
+		_ = replaceFile(p+".bak", b, false)
+	}
+	return nil
+}
+
+// writeCache: igual, pero sin esperar al disco. Para lo que se puede volver a conseguir.
+func writeCache(p string, b []byte) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	return replaceFile(p, b, false)
+}
+
+func replaceFile(p string, b []byte, sync bool) error {
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	tmp := fmt.Sprintf("%s.%d.tmp", p, os.Getpid()) // la ventana y el guardián pueden guardar a la vez
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil && sync {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	// si lo está leyendo otro programa (el guardián, la ventana, el antivirus), se insiste un momento
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	for try := 0; err == nil; try++ {
+		if err = os.Rename(tmp, p); err == nil {
+			return nil
+		} else if try < 12 {
+			time.Sleep(time.Duration(5+5*try) * time.Millisecond)
+			err = nil
+		}
+	}
+	_ = os.Remove(tmp)
+	return err
 }

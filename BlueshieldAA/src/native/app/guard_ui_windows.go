@@ -65,8 +65,8 @@ func (a *App) bindGuard(b func(string, any)) {
 		}
 		removeGuardTask()
 		if rt := g.rt(); len(rt.Decoys) > 0 {
-			removeDecoys(rt.Decoys)
-			rt.Decoys, rt.Folders = nil, nil
+			removeDecoys(rt.Decoys, cfg.Marker)
+			rt.Decoys, rt.Folders, rt.Subs = nil, nil, nil
 			g.saveRt(rt)
 		}
 		e.Log("info", "Anti-ransomware desactivado y señuelos quitados")
@@ -209,12 +209,17 @@ func guardCLI(arg string) {
 	// --desinstalar: se quita todo lo que deja el anti-ransomware
 	removeGuardTask()
 	releaseContainment(g, "desinstalador")
+	cfg := g.cfg()
 	if rt := g.rt(); len(rt.Decoys) > 0 {
-		removeDecoys(rt.Decoys)
-		rt.Decoys, rt.Folders = nil, nil
+		for _, p := range scanSubs(rt.Folders, decoyPool(cfg.Marker)).named { // los que se movieron con su carpeta
+			if isDecoyFile(p, cfg.Marker) {
+				rt.Decoys = append(rt.Decoys, Decoy{Path: p})
+			}
+		}
+		removeDecoys(rt.Decoys, cfg.Marker)
+		rt.Decoys, rt.Folders, rt.Subs = nil, nil, nil
 		g.saveRt(rt)
 	}
-	cfg := g.cfg()
 	cfg.Enabled = false
 	_ = g.saveCfg(cfg)
 }

@@ -1,6 +1,8 @@
 ; Instalador de BlueShieldAA (NSIS, Unicode)
 Unicode true
 SetCompressor /SOLID lzma
+SetCompressorDictSize 32
+ManifestDPIAware true
 !include "MUI2.nsh"
 !include "x64.nsh"
 
@@ -38,6 +40,12 @@ VIAddVersionKey /LANG=3082 "LegalCopyright" "BlueShieldAA"
 !macro QuitarTarea NOMBRE
   ${If} ${FileExists} "${TAREAS}\${NOMBRE}"
     nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "\BlueShieldAA\${NOMBRE}" /F'
+  ${EndIf}
+!macroend
+
+!macro ArrancarGuardian
+  ${If} $2 == 1
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /Run /TN "\BlueShieldAA\Guardian"'
   ${EndIf}
 !macroend
 
@@ -95,10 +103,32 @@ Section "BlueShieldAA" SecMain
   ${If} ${FileExists} "${TAREAS}\Guardian"
     StrCpy $2 1
     nsExec::Exec '"$SYSDIR\schtasks.exe" /End /TN "\BlueShieldAA\Guardian"'
-    Sleep 1500
+  ${EndIf}
+
+  ; Se espera justo lo necesario a que Windows suelte el programa anterior. Se aparta en vez de
+  ; borrarlo: si algo fallara al copiar, se vuelve a poner y no queda una instalación a medias.
+  StrCpy $1 0
+  Delete "$INSTDIR\BlueShieldAA.antes"
+  ${If} ${FileExists} "$INSTDIR\BlueShieldAA.exe"
+    soltar:
+      ClearErrors
+      Rename "$INSTDIR\BlueShieldAA.exe" "$INSTDIR\BlueShieldAA.antes"
+      IfErrors 0 suelto
+      Sleep 150
+      IntOp $1 $1 + 1
+      IntCmp $1 80 0 soltar 0
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Windows todavía está usando BlueShieldAA.exe. Espera unos segundos y pulsa Reintentar." /SD IDCANCEL IDRETRY otra
+      !insertmacro ArrancarGuardian
+      SetErrorLevel 2
+      Abort "No se ha podido sustituir el programa. No se ha cambiado nada."
+    otra:
+      StrCpy $1 0
+      Goto soltar
+    suelto:
   ${EndIf}
 
   SetOutPath "$INSTDIR"
+  ClearErrors
   File "/oname=BlueShieldAA.exe" "${EXE}"
   File "/oname=WebView2Loader.dll" "${DLL}"
   File "/oname=reglas-analisis.json" "${RULES}"
@@ -106,6 +136,26 @@ Section "BlueShieldAA" SecMain
   File "/oname=sandbox-arranque.cmd" "${SBSTART}"
   File "/oname=desbloquear.cmd" "${UNLOCK}"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
+  ${If} ${Errors}
+    ${If} ${FileExists} "$INSTDIR\BlueShieldAA.antes"
+      Delete "$INSTDIR\BlueShieldAA.exe"
+      Rename "$INSTDIR\BlueShieldAA.antes" "$INSTDIR\BlueShieldAA.exe"
+    ${EndIf}
+    !insertmacro ArrancarGuardian
+    SetErrorLevel 2
+    MessageBox MB_OK|MB_ICONSTOP "No se han podido copiar todos los archivos (¿disco lleno o un antivirus?). Se ha dejado la versión que había." /SD IDOK
+    Abort "La instalación no ha terminado."
+  ${EndIf}
+  ; en cuanto se puede borrar el anterior es que ya ha terminado (el guardián nuevo no arranca si no)
+  StrCpy $1 0
+  viejo:
+    ClearErrors
+    Delete "$INSTDIR\BlueShieldAA.antes"
+    IfErrors 0 limpio
+    Sleep 150
+    IntOp $1 $1 + 1
+    IntCmp $1 40 limpio viejo limpio
+  limpio:
 
   CreateShortcut "$SMPROGRAMS\BlueShieldAA.lnk" "$INSTDIR\BlueShieldAA.exe"
   CreateShortcut "$DESKTOP\BlueShieldAA.lnk" "$INSTDIR\BlueShieldAA.exe"
@@ -119,10 +169,10 @@ Section "BlueShieldAA" SecMain
   WriteRegStr HKLM "${UNINST}" "QuietUninstallString" '"$INSTDIR\Desinstalar.exe" /S'
   WriteRegDWORD HKLM "${UNINST}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST}" "NoRepair" 1
+  SectionGetSize ${SecMain} $0
+  WriteRegDWORD HKLM "${UNINST}" "EstimatedSize" $0
   ; Si el guardián estaba activado vuelve a arrancar con la versión nueva (si no existe, no hace nada)
-  ${If} $2 == 1
-    nsExec::Exec '"$SYSDIR\schtasks.exe" /Run /TN "\BlueShieldAA\Guardian"'
-  ${EndIf}
+  !insertmacro ArrancarGuardian
 SectionEnd
 
 Section "Uninstall"
@@ -138,6 +188,7 @@ Section "Uninstall"
   Delete "$INSTDIR\sandbox-arranque.cmd"
   Delete "$INSTDIR\desbloquear.cmd"
   Delete "$INSTDIR\Desinstalar.exe"
+  Delete "$INSTDIR\BlueShieldAA.antes"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\BlueShieldAA.lnk"
   Delete "$DESKTOP\BlueShieldAA.lnk"
